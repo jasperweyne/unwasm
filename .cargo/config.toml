@@ -1,0 +1,8 @@
+# The wasm builds of the compiler (`composer build:wasm`) use SIMD: the
+# self-hosted compiler compiled to PHP is smaller and needs less memory, at the
+# same speed
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]
+
+[target.wasm32-wasip1]
+rustflags = ["-C", "target-feature=+simd128"]

@@ -2,7 +2,12 @@
     "name": "jasperweyne/unwasm",
     "type": "library",
     "description": "Transpile WebAssembly to PHP and run it",
-    "keywords": ["wasm","webassembly"],
+    "keywords": [
+        "wasm",
+        "webassembly",
+        "transpiler",
+        "wasi"
+    ],
     "homepage": "https://github.com/jasperweyne/unwasm",
     "license": "Apache-2.0",
     "authors": [
@@ -11,27 +16,120 @@
             "email": "jasperweyne@gmail.com"
         }
     ],
+    "bin": [
+        "bin/unwasm"
+    ],
     "scripts": {
+        "build": "cargo build --release",
+        "build:wasm": [
+            "cargo rustc -p unwasm-compiler --lib --crate-type cdylib --target wasm32-unknown-unknown --profile selfhost --no-default-features",
+            "cp target/wasm32-unknown-unknown/selfhost/unwasm_compiler.wasm target/compiler.wasm",
+            "@php -r \"is_dir('var/selfhost') || mkdir('var/selfhost', 0777, true);\"",
+            "@php -r \"copy('target/compiler.wasm', 'var/selfhost/compiler-lib.wasm');\"",
+            "cargo rustc -p unwasm-compiler --lib --crate-type cdylib --target wasm32-unknown-unknown --profile selfhost",
+            "cp target/wasm32-unknown-unknown/selfhost/unwasm_compiler.wasm target/compiler-wast.wasm",
+            "cargo build --release --bin unwasm --target wasm32-wasip1",
+            "@php -r \"copy('target/wasm32-wasip1/release/unwasm.wasm', 'var/selfhost/compiler-wasi.wasm');\""
+        ],
+        "build:driver": "@php -r \"require 'vendor/autoload.php'; UnWasm\\\\Tests\\\\Wabt::buildDriverCommand();\"",
+        "build:selfhost": [
+            "@build",
+            "@build:wasm",
+            "@php -r \"is_dir('var/selfhost') || mkdir('var/selfhost', 0777, true);\"",
+            "target/release/unwasm compile target/compiler.wasm --class UnWasm\\\\SelfHosted\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-int64.php",
+            "target/release/unwasm compile target/compiler.wasm --class UnWasm\\\\SelfHosted\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-int32.php",
+            "target/release/unwasm compile target/compiler-wast.wasm --class UnWasm\\\\SelfHosted\\\\Wast\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-wast-int64.php",
+            "target/release/unwasm compile target/compiler-wast.wasm --class UnWasm\\\\SelfHosted\\\\Wast\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-wast-int32.php",
+            "target/release/unwasm compile var/selfhost/compiler-wasi.wasm --class UnWasm\\\\SelfHosted\\\\Wasi\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-wasi-int64.php",
+            "target/release/unwasm compile var/selfhost/compiler-wasi.wasm --class UnWasm\\\\SelfHosted\\\\Wasi\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-wasi-int32.php"
+        ],
+        "test": "phpunit",
+        "test:unit": "phpunit --testsuite unit",
+        "test:spec": "phpunit --testsuite spec",
+        "test:32bit": "docker run --rm -u \"$(id -u):$(id -g)\" -v \"$PWD\":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,wasmtime,wasmer,selfhost",
+        "docs": "cargo doc -p unwasm-compiler --no-deps --document-private-items --open",
+        "cs": "php-cs-fixer fix --dry-run --diff",
         "fix": [
-            "php-cs-fixer fix src"
+            "php-cs-fixer fix",
+            "cargo fmt"
         ],
-        "test": [
-            "php vendor/bin/phpunit --testdox"
+        "analyse": "phpstan analyse --memory-limit 2G",
+        "lint:rust": [
+            "cargo fmt --check",
+            "cargo clippy --all-targets -- -D warnings",
+            "cargo clippy -p unwasm-compiler --all-targets --no-default-features -- -D warnings",
+            "cargo rustdoc -p unwasm-compiler --lib -- -D warnings --document-private-items"
         ],
-        "analyse": [
-            "./vendor/bin/phpstan analyse --memory-limit 2G"
+        "lint": [
+            "@cs",
+            "@analyse",
+            "@lint:rust"
+        ],
+        "check": [
+            "@lint",
+            "cargo test",
+            "cargo test -p unwasm-compiler --no-default-features",
+            "@build",
+            "@test"
         ]
     },
     "autoload": {
-        "psr-4": {"UnWasm\\": "src/"}
+        "psr-4": {
+            "UnWasm\\Runtime\\": "lib/Runtime/",
+            "UnWasm\\Wasi\\": "lib/Wasi/",
+            "UnWasm\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "UnWasm\\Tests\\": "tests/"
+        }
     },
     "require": {
-        "php": ">=7.1"
+        "php": ">=8.2",
+        "nyholm/psr7": "^1.8",
+        "psr/clock": "^1.0",
+        "psr/http-client": "^1.0",
+        "psr/http-factory": "^1.1",
+        "psr/log": "^3.0",
+        "psr/simple-cache": "^3.0",
+        "symfony/cache": "^7.4",
+        "symfony/console": "^7.4",
+        "symfony/filesystem": "^7.4",
+        "symfony/http-client": "^7.4",
+        "symfony/process": "^7.4"
+    },
+    "suggest": {
+        "ext-sockets": "to hand WASI a listening \\Socket (stream sockets need nothing)"
+    },
+    "replace": {
+        "jasperweyne/unwasm-runtime": "self.version"
     },
     "require-dev": {
-        "friendsofphp/php-cs-fixer": "^3.1",
-        "phpunit/phpunit": "^9.5",
-        "symfony/finder": "^5.4",
-        "phpstan/phpstan": "^1.5"
+        "friendsofphp/php-cs-fixer": "^3.64",
+        "phpstan/phpstan": "^2.0",
+        "phpstan/phpstan-phpunit": "^2.0",
+        "phpstan/phpstan-strict-rules": "^2.0",
+        "phpunit/phpunit": "^11.5"
+    },
+    "config": {
+        "sort-packages": true,
+        "process-timeout": 0,
+        "platform": {
+            "php": "8.2.0"
+        }
+    },
+    "scripts-descriptions": {
+        "build": "Build the native compiler (the tests build it themselves)",
+        "build:wasm": "Build the compiler as wasm32 modules: the library build target/compiler.wasm (production, also var/selfhost/compiler-lib.wasm for Wasmtime) and target/compiler-wast.wasm (with .wast support, for testing), and the WASI build var/selfhost/compiler-wasi.wasm (for Wasmtime)",
+        "build:selfhost": "Build the self-hosted compiler into var/selfhost/: the library build transpiled to PHP (compiler-int*.php, PhpLibCompiler), the WASI build transpiled to PHP (compiler-wasi-*.php, PhpAppCompiler), and the testing builds with .wast support (compiler-wast-*.php)",
+        "test:spec": "Run the WebAssembly spec testsuite",
+        "test:32bit": "Run the tests on 32-bit PHP in Docker, with what the host compiled into var/tests (run the Int32 tests on the host first)",
+        "docs": "Open the compiler's documentation, private items included",
+        "lint:rust": "Check Rust formatting, lints and documentation links",
+        "cs": "Check PHP code style (PER-CS 3.0 and the Symfony rules)",
+        "fix": "Fix PHP and Rust formatting",
+        "lint": "Run all static checks (PHP and Rust)",
+        "check": "Run all checks and tests"
     }
 }

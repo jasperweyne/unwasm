@@ -1,3 +1,17 @@
-[submodule "tests/WebAssembly"]
-	path = tests/WebAssembly
-	url = git@github.com:WebAssembly/testsuite.git
+[submodule "tests/spec/3.0"]
+	path = tests/spec/3.0
+	url = https://github.com/WebAssembly/spec
+	shallow = true
+[submodule "tests/wasi-testsuite"]
+	path = tests/wasi-testsuite
+	url = https://github.com/WebAssembly/wasi-testsuite
+	branch = prod/testsuite-base
+	shallow = true
+[submodule "tests/wasmtime-testsuite"]
+	path = tests/wasmtime-testsuite
+	url = https://github.com/bytecodealliance/wasmtime
+	shallow = true
+[submodule "tests/wasmer-testsuite"]
+	path = tests/wasmer-testsuite
+	url = https://github.com/wasmerio/wasmer
+	shallow = true

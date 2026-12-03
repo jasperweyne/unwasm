@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, docs, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy -p unwasm-compiler --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy --lib --target wasm32-unknown-unknown --no-default-features -- -D warnings
+      - run: cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --bin unwasm --target wasm32-wasip1 -- -D warnings
+      - run: cargo rustdoc -p unwasm-compiler --lib -- -D warnings --document-private-items
+      - run: cargo test
+      - run: cargo test -p unwasm-compiler --no-default-features
+
+  php-lint:
+    name: PHP (cs-fixer, PHPStan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - run: composer install --no-progress
+      - run: composer cs
+      - run: composer analyse
+
+  php:
+    name: PHP ${{ matrix.php }} (spec testsuite)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/checkout-suites.sh
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - run: composer install --no-progress
+      - run: vendor/bin/phpunit
+
+  selfhost:
+    name: Self-hosted compiler (PHP 8.2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/checkout-suites.sh
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - run: composer install --no-progress
+      - run: composer build:selfhost
+      - run: composer build:driver
+      - run: vendor/bin/phpunit --testsuite selfhost
+      # stage 1 (the self-hosted compiler) compiles compiler.wasm into stage 2,
+      # which must be byte-identical
+      - run: vendor/bin/phpunit --testsuite selfhost --group bootstrap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler-php
+          path: |
+            var/selfhost/compiler-int64.php
+            var/selfhost/compiler-int32.php
+            var/selfhost/compiler-wasi-int64.php
+            var/selfhost/compiler-wasi-int32.php
+            var/driver/pipe-driver.wasm
+
+  # the Int32 target runs on 64-bit PHP too, but a 64-bit host can mask
+  # overflow-to-float bugs
+  php-32bit:
+    name: PHP 8.2 32-bit (unit tests, int32 spec, WASI, Wasmtime and Wasmer testsuites, self-hosted int32 compiler)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/checkout-suites.sh
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - run: composer install --no-progress
+      - run: composer build:selfhost
+      # wabt (run in Wasmtime) builds the driver of PipeModuleInstance here as
+      # well
+      - run: composer build:driver
+      # the (x86-64) compiler cannot run in the i386 container: compile the
+      # int32 script plans, WASI programs and the expected self-host outputs
+      # here, the container then finds them in var/tests
+      - run: vendor/bin/phpunit --testsuite spec --filter Int32
+      - run: vendor/bin/phpunit --testsuite wasi --filter int32
+      - run: vendor/bin/phpunit --testsuite wasmtime,wasmer --filter Int32
+      - run: vendor/bin/phpunit --testsuite selfhost
+      - run: docker run --rm -v "$PWD":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,wasmtime,wasmer,selfhost

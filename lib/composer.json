@@ -1,0 +1,31 @@
+{
+    "name": "jasperweyne/unwasm-runtime",
+    "type": "library",
+    "description": "The runtime of WebAssembly modules compiled to PHP by UnWasm, and WASI preview1 for them",
+    "keywords": [
+        "wasm",
+        "webassembly",
+        "wasi"
+    ],
+    "homepage": "https://github.com/jasperweyne/unwasm",
+    "license": "Apache-2.0",
+    "authors": [
+        {
+            "name": "Jasper Weyne",
+            "email": "jasperweyne@gmail.com"
+        }
+    ],
+    "require": {
+        "php": ">=8.2",
+        "psr/clock": "^1.0"
+    },
+    "suggest": {
+        "ext-sockets": "to hand WASI a listening \\Socket (stream sockets need nothing)"
+    },
+    "autoload": {
+        "psr-4": {
+            "UnWasm\\Runtime\\": "Runtime/",
+            "UnWasm\\Wasi\\": "Wasi/"
+        }
+    }
+}

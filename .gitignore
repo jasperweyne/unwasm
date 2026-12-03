@@ -1,5 +1,10 @@
 composer.phar
 /vendor/
+# generated: the self-hosted compiler (selfhost/, `composer build:selfhost`) and
+# the driver of PipeModuleInstance (driver/, `composer build:driver`), uploaded
+# by CI and meant to be published with releases; downloaded: wabt (wabt/); and
+# what the tests keep (tests/), and the default workspace where the temporary
+# directory cannot be written, which the tests use too (work-<uid>/)
 /var/
 
 # php-cs-fixer
@@ -13,3 +18,7 @@ composer.phar
 # Commit your application's lock file https://getcomposer.org/doc/01-basic-usage.md#commit-your-composer-lock-file-to-version-control
 # You may choose to ignore a library lock file http://getcomposer.org/doc/02-libraries.md#lock-file
 # composer.lock
+
+# rust
+/target/
+

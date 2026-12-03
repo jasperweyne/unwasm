@@ -1,9 +1,30 @@
+includes:
+    - vendor/phpstan/phpstan-strict-rules/rules.neon
+    - vendor/phpstan/phpstan-phpunit/extension.neon
+    - vendor/phpstan/phpstan-phpunit/rules.neon
+
 parameters:
     level: max
     paths:
         - src
+        - lib
+        - bin/unwasm
         - tests
-    parallel:
-        jobSize: 20
-        maximumNumberOfProcesses: 32
-        minimumNumberOfJobsPerProcess: 2
+    excludePaths:
+        # the submodules: other projects' code
+        - tests/spec
+        - tests/wasi-testsuite
+        - tests/wasmtime-testsuite
+        - tests/wasmer-testsuite
+    strictRules:
+        # `?:` with a fallback or a throw (fopen(...) ?: throw ...) is idiomatic
+        disallowedShortTernary: false
+    ignoreErrors:
+        # deliberate dynamic names: the properties of generated classes
+        # (mem0, tab0, ...) and the WASI functions by their syscall name
+        -
+            identifier: property.dynamicName
+            path: lib/Runtime/CompiledModule.php
+        -
+            identifier: method.dynamicName
+            path: lib/Wasi/Wasi.php

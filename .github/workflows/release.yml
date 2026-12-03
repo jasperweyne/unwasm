@@ -1,0 +1,41 @@
+name: Release
+
+# Run by hand on main (Actions > Release > Run workflow) after setting the
+# version in compiler/Cargo.toml. Tags a commit off main that adds the builds
+# the package needs at runtime, which git ignores; CI has tested them on main.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and tag
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - run: composer install --no-progress
+      - run: composer build:selfhost
+      - run: composer build:driver
+      - name: Tag a commit with the builds and release it
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' compiler/Cargo.toml | head -n 1)
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -f var/selfhost/compiler-int64.php var/selfhost/compiler-int32.php \
+            var/selfhost/compiler-lib.wasm var/selfhost/compiler-wasi.wasm var/driver/pipe-driver.wasm
+          git commit -m "Release v$version"
+          git tag -a "v$version" -m "v$version"
+          git push origin "v$version"
+          cp var/selfhost/compiler-wasi.wasm "unwasm-$version.wasm"
+          gh release create "v$version" --title "v$version" --generate-notes "unwasm-$version.wasm"
+        env:
+          GH_TOKEN: ${{ github.token }}

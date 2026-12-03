@@ -1,0 +1,45 @@
+[workspace]
+members = ["compiler"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.87"
+license = "Apache-2.0"
+repository = "https://github.com/jasperweyne/unwasm"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+# denied, not forbidden: the wasm32 ABI (compiler/src/abi.rs) allows it
+unsafe_code = "deny"
+unused_qualifications = "warn"
+
+# the docs are read with private items (`composer docs`), so public items may
+# link to private ones
+[workspace.lints.rustdoc]
+private_intra_doc_links = "allow"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+# modules are `foo.rs` next to `foo/`
+mod_module_files = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+
+# Size-optimised build used for the self-hosted compiler (compiler.wasm ->
+# compiler.php): opt-level 3 made it slower, as more PHP code costs more than it
+# gains.
+# TODO: the PHP builds are tens of MB, slow to load: try lazy loading of
+# function groups (partial JIT), wasm-opt or opt-level "z", and inlining tiny
+# functions.
+[profile.selfhost]
+inherits = "release"
+opt-level = "s"

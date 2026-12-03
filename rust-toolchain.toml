@@ -1,0 +1,7 @@
+# Pinned so builds are reproducible: the self-hosted compiler (var/selfhost/) is
+# compiled from the wasm32 build, and must match the native compiler's output.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]

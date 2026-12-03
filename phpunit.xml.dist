@@ -1,13 +1,53 @@
-<?xml version="1.0" encoding="utf-8" ?>
-<phpunit bootstrap="./vendor/autoload.php"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
          colors="true"
->
-
+         failOnWarning="true"
+         failOnRisky="true">
+    <php>
+        <!-- compiled spec modules are large; deep recursion tests need headroom -->
+        <ini name="memory_limit" value="1G"/>
+        <!-- Xdebug's recursion guard would abort the call stack exhaustion
+             tests before the runtime's stack budget traps -->
+        <ini name="xdebug.max_nesting_level" value="-1"/>
+    </php>
     <testsuites>
-        <testsuite name="The project's test suite">
-            <directory>./tests</directory>
+        <testsuite name="unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+        <testsuite name="spec">
+            <directory>tests/Spec</directory>
+        </testsuite>
+        <testsuite name="wasi">
+            <directory>tests/Wasi</directory>
+        </testsuite>
+        <!-- other runtimes' scripts: the tests/wasmtime-testsuite and
+             tests/wasmer-testsuite submodules -->
+        <testsuite name="wasmtime">
+            <directory>tests/Wasmtime</directory>
+        </testsuite>
+        <testsuite name="wasmer">
+            <directory>tests/Wasmer</directory>
+        </testsuite>
+        <!-- last: the compiler builds it loads stay in memory for the rest of
+             the run, and it lifts memory_limit -->
+        <testsuite name="selfhost">
+            <directory>tests/SelfHost</directory>
         </testsuite>
     </testsuites>
-
+    <groups>
+        <!-- the bootstrap test takes minutes; run it with the bootstrap group -->
+        <exclude>
+            <group>bootstrap</group>
+        </exclude>
+    </groups>
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+    </source>
 </phpunit>
