@@ -46,7 +46,7 @@
         "test": "phpunit",
         "test:unit": "phpunit --testsuite unit",
         "test:spec": "phpunit --testsuite spec",
-        "test:32bit": "docker run --rm -u \"$(id -u):$(id -g)\" -v \"$PWD\":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,wasmtime,wasmer,selfhost",
+        "test:32bit": "docker run --rm -u \"$(id -u):$(id -g)\" --security-opt seccomp=unconfined -v \"$PWD\":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,wasmtime,wasmer,selfhost",
         "docs": "cargo doc -p unwasm-compiler --no-deps --document-private-items --open",
         "cs": "php-cs-fixer fix --dry-run --diff",
         "fix": [
