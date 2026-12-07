@@ -61,13 +61,15 @@ final class WasiConformanceTest extends TestCase
     ];
 
     /**
-     * Tests the i686 build of Wasmtime fails (the x86-64 build passes them).
+     * Tests the i686 build of Wasmtime fails on some hosts (WSL2, not GitHub's
+     * runners; the x86-64 build passes them everywhere): skipped where they
+     * fail.
      *
      * @var array<string, string> name => reason
      */
-    private const WASMTIME_I686_EXPECTED_FAILURES = [
-        'pwrite-with-append' => 'the i686 Wasmtime build mishandles writes to a file opened with O_APPEND',
-        'fd_flags_set' => 'the i686 Wasmtime build mishandles writes to a file opened with O_APPEND',
+    private const WASMTIME_I686_HOST_FAILURES = [
+        'pwrite-with-append' => 'on this host, the i686 Wasmtime build mishandles writes to a file opened with O_APPEND',
+        'fd_flags_set' => 'on this host, the i686 Wasmtime build mishandles writes to a file opened with O_APPEND',
     ];
 
     /** @return iterable<string, array{string, string}> */
@@ -126,12 +128,13 @@ final class WasiConformanceTest extends TestCase
         [$stdout, $stderr] = [stream_get_contents($stdout), stream_get_contents($stderr)];
 
         $passed = $code === ($config['exit_code'] ?? 0) && (!isset($config['stdout']) || $stdout === $config['stdout']);
-        $expected = 'wasmtime' === $engine
-            ? (str_starts_with((string) Wasmtime::hostPlatform(), 'i686-') ? self::WASMTIME_I686_EXPECTED_FAILURES : [])
-            : self::PHP_EXPECTED_FAILURES;
-        if (isset($expected[$name])) {
+        if ('wasmtime' !== $engine && isset(self::PHP_EXPECTED_FAILURES[$name])) {
             self::assertFalse($passed, "$name passes now: remove it from the expected failures");
-            self::markTestSkipped('expected failure: '.$expected[$name]);
+            self::markTestSkipped('expected failure: '.self::PHP_EXPECTED_FAILURES[$name]);
+        }
+        if ('wasmtime' === $engine && !$passed && isset(self::WASMTIME_I686_HOST_FAILURES[$name])
+            && str_starts_with((string) Wasmtime::hostPlatform(), 'i686-')) {
+            self::markTestSkipped(self::WASMTIME_I686_HOST_FAILURES[$name]);
         }
         self::assertSame($config['exit_code'] ?? 0, $code, "exit status\n$stderr");
         if (isset($config['stdout'])) {

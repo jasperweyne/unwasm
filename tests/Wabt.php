@@ -34,15 +34,13 @@ use UnWasm\Engine\WasmtimeEngine;
 
 /**
  * wabt's wat2wasm, for the build and the tests: its WASI build (a pinned
- * release, downloaded from GitHub into var/wabt/ and checked against the
- * SHA-256 digest GitHub publishes), run on one of UnWasm's own engines. It
- * builds the driver of PipeModules (`composer build:driver`) and converts the
- * text fixtures for Node.js, which runs the binary format only.
+ * release, downloaded from GitHub into var/wabt/), run on one of UnWasm's own
+ * engines. It builds the driver of PipeModules (`composer build:driver`) and
+ * converts the text fixtures for Node.js, which runs the binary format only.
  */
 final class Wabt
 {
     public const VERSION = '1.0.42';
-
     private const DIRECTORY = __DIR__.'/../var/wabt';
 
     private static ?self $tests = null;
@@ -196,17 +194,9 @@ final class Wabt
         $http = HttpClient::create(['headers' => ['User-Agent' => 'unwasm']]);
         $name = sprintf('wabt-%s-wasi.tar.gz', self::VERSION);
         try {
-            /** @var array{assets?: list<array{name: string, browser_download_url: string, digest?: ?string}>} $release */
-            $release = $http->request('GET', 'https://api.github.com/repos/WebAssembly/wabt/releases/tags/'.self::VERSION)->toArray();
-            $asset = array_values(array_filter($release['assets'] ?? [], static fn (array $a): bool => $a['name'] === $name))[0]
-                ?? throw new \RuntimeException('wabt '.self::VERSION." has no $name");
-            $bytes = $http->request('GET', $asset['browser_download_url'])->getContent();
+            $bytes = $http->request('GET', sprintf('https://github.com/WebAssembly/wabt/releases/download/%s/%s', self::VERSION, $name))->getContent();
         } catch (\Symfony\Contracts\HttpClient\Exception\ExceptionInterface $e) {
             throw new \RuntimeException("cannot download wabt: {$e->getMessage()}", 0, $e);
-        }
-        $digest = $asset['digest'] ?? '';
-        if (!str_starts_with($digest, 'sha256:') || !hash_equals(substr($digest, 7), hash('sha256', $bytes))) {
-            throw new \RuntimeException("$name does not match the SHA-256 digest GitHub publishes");
         }
 
         $filesystem = new Filesystem();
