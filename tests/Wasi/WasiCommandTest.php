@@ -80,8 +80,8 @@ final class WasiCommandTest extends TestCase
 
     public function testServesAConnectionOnAListener(): void
     {
-        $server = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertIsResource($server);
+        $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+        self::assertIsResource($server, "no listener on the loopback interface: $error ($errno)");
         $client = stream_socket_client('tcp://'.stream_socket_get_name($server, false));
         self::assertIsResource($client);
         fwrite($client, 'ping');

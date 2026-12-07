@@ -61,8 +61,8 @@ final class SocketTest extends TestCase
 
     protected function setUp(): void
     {
-        $server = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertIsResource($server);
+        $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+        self::assertIsResource($server, "no listener on the loopback interface: $error ($errno)");
         $this->server = $server;
         $this->memory = new Memory(1);
         $this->fds = new Descriptors();

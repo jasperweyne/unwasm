@@ -120,4 +120,4 @@ jobs:
       - run: vendor/bin/phpunit --testsuite wasi --filter int32
       - run: vendor/bin/phpunit --testsuite wasmtime,wasmer --filter Int32
       - run: vendor/bin/phpunit --testsuite selfhost
-      - run: docker run --rm -v "$PWD":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,wasmtime,wasmer,selfhost
+      - run: composer test:32bit
