@@ -75,8 +75,12 @@ final class WorkspaceTest extends TestCase
     {
         mkdir($this->path, 0o700);
 
-        self::assertStringStartsWith("{$this->path}/unwasm-", $this->defaultPath());
-        self::assertSame([], glob("{$this->path}/*") ?: [], 'nothing made');
+        $path = $this->defaultPath();
+        self::assertStringStartsWith("{$this->path}/unwasm-", $path);
+        self::assertDirectoryExists($path, 'created, to know it can be');
+        if (\PHP_OS_FAMILY !== 'Windows') {
+            self::assertSame(0o700, fileperms($path) & 0o777);
+        }
     }
 
     public function testDefaultsToThePackageWhereTheTemporaryDirectoryCannotBeWritten(): void
@@ -86,7 +90,10 @@ final class WorkspaceTest extends TestCase
         }
         mkdir($this->path, 0o500);
         try {
-            self::assertStringStartsWith(dirname(__DIR__, 2).'/var/work-', $this->defaultPath());
+            // in CI, a checkout without var/ (git ignores it)
+            $path = $this->defaultPath();
+            self::assertStringStartsWith(dirname(__DIR__, 2).'/var/work-', $path);
+            self::assertDirectoryExists($path);
         } finally {
             chmod($this->path, 0o700);
         }

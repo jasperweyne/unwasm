@@ -21,11 +21,14 @@ declare(strict_types=1);
 namespace UnWasm\Tests\Integration;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 use UnWasm\Compiler\NativeCompiler;
+use UnWasm\Compiler\PhpAppCompiler;
+use UnWasm\Compiler\PhpLibCompiler;
 use UnWasm\Engine\Engine;
 use UnWasm\Tests\TestCompiler;
 use UnWasm\Tests\TestNode;
@@ -75,18 +78,21 @@ final class CliTest extends TestCase
         self::assertSame("hello\n", $process->getOutput());
     }
 
+    #[Group('selfhost')]
     public function testRunCompilesToPhpWithTheGivenOptions(): void
     {
-        $this->needsNativeCompiler();
+        $this->needsSelfHostedCompiler();
         $process = $this->unwasm(['run', '--engine', 'php', '--target', 'int32', '--dispatch-depth', '0', '--indent', '--fast', 'all', '--no-bounds-checks', '--dir', self::FIXTURES.'::/', self::FIXTURES.'/basics.wat']);
 
         self::assertSame(7, $process->getExitCode(), $process->getErrorOutput());
         self::assertSame("hello\n", $process->getOutput());
     }
 
+    #[Group('selfhost')]
     public function testRunLoadsWhatCompileStored(): void
     {
         $this->needsNativeCompiler();
+        $this->needsSelfHostedCompiler();
         $store = sys_get_temp_dir().'/unwasm-cli-test-'.bin2hex(random_bytes(4));
         try {
             $process = $this->unwasm(['compile', '--workspace', $store, '--target', 'int32', self::FIXTURES.'/basics.wat']);
@@ -179,6 +185,17 @@ final class CliTest extends TestCase
         $process->run();
 
         return $process;
+    }
+
+    /**
+     * The compiler of `run --engine php` (PhpEngine), which also names what
+     * `compile` keeps, by its id: CI builds it in the selfhost job.
+     */
+    private function needsSelfHostedCompiler(): void
+    {
+        if (null === PhpLibCompiler::bundled() && null === PhpAppCompiler::bundled()) {
+            self::markTestSkipped('self-hosted compiler not built: run `composer build:selfhost`');
+        }
     }
 
     private function needsNativeCompiler(): void

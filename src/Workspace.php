@@ -43,7 +43,8 @@ use Symfony\Component\Filesystem\Filesystem;
  *
  * Code runs from the directory, so it must be private to this user: it is
  * created with mode 0700, and one that another user owns or others can write to
- * is refused. Nothing is created until it is used.
+ * is refused. A directory given is created when it is first used; the default
+ * one when it is chosen.
  *
  *     new Workspace();                    // unwasm-<uid> in the system's temporary directory, else var/work-<uid>, else memory
  *     new Workspace('/var/cache/unwasm');
@@ -94,8 +95,9 @@ final class Workspace
     {
         $user = function_exists('posix_geteuid') ? (string) posix_geteuid() : (getenv('USERNAME') ?: 'user');
         foreach ([sys_get_temp_dir()."/unwasm-$user", dirname(__DIR__)."/var/work-$user"] as $path) {
-            // silenced: paths outside open_basedir warn
-            if (@is_dir($path) ? @is_writable($path) : @is_dir(dirname($path)) && @is_writable(dirname($path))) {
+            // silenced: paths outside open_basedir warn, as does a mkdir()
+            // that another process wins (is_dir() again)
+            if ((@is_dir($path) || @mkdir($path, 0o700, true) || @is_dir($path)) && @is_writable($path)) {
                 return $path;
             }
         }
