@@ -32,6 +32,8 @@ mod labels;
 mod ops;
 mod stack;
 
+use std::collections::HashSet;
+
 use wasmparser::{FuncType, FunctionBody, Operator, ValType};
 
 use crate::module::ModuleInfo;
@@ -44,7 +46,8 @@ use stack::Entry;
 /// Placeholder for the frame cost, known only once the body is generated.
 const COST: &str = "@@FRAME_COST@@";
 
-/// Placeholder line for the local memory aliases, known only at the end too.
+/// Placeholder line for the local memory and byte table aliases, known only at
+/// the end too.
 const ALIASES: &str = "@@MEMORY_ALIASES@@";
 
 /// Fixed per-call stack cost, in value slots (PHP's call frame header).
@@ -124,11 +127,9 @@ struct FuncGen<'m, 'a> {
     /// Emitting for the portable Int32 target, where i64s are split into two
     /// halves.
     int32: bool,
-    /// Whether the function charges the call stack budget (it may recurse).
-    checked: bool,
-    /// Per defined function, whether it makes tail calls (and so has a `t{i}`
-    /// body behind its `f{i}` trampoline).
-    tail_funcs: &'m [bool],
+    ctx: &'m Context<'m>,
+    /// The chunk of this function.
+    chunk: u32,
     try_depth: u32,
     /// Emitting the `t{i}` body of a function that makes tail calls, whose
     /// return type is `mixed` (so a void return is `return null;`).
@@ -137,18 +138,37 @@ struct FuncGen<'m, 'a> {
 
     /// Per memory, its weighted number of uses (see [`FuncGen::mem`]).
     mem_uses: Vec<u32>,
+    /// Per byte table, its weighted number of uses (see [`FuncGen::byte_table`]).
+    table_uses: [u32; 2],
     bounds: Bounds,
+    /// Per bounds check token, its local and whether an access uses the
+    /// unsigned address it keeps (see [`resolve_unsigned`]).
+    unsigned: Vec<(u32, bool)>,
 }
 
-/// Emits `private function f{func_idx}(...)` for a defined function. `checked`
-/// says whether it charges the call stack budget: only functions that may take
-/// part in recursion need to (see `module::recursion`).
+/// What a function's emission needs to know about the rest of the module.
+pub(crate) struct Context<'a> {
+    /// Whether the function charges the call stack budget: only functions that
+    /// may take part in recursion need to (see `module::recursion`).
+    pub(crate) checked: bool,
+    /// Per defined function, whether it makes tail calls (and so has a `t{i}`
+    /// body behind its `f{i}` trampoline).
+    pub(crate) tail_funcs: &'a [bool],
+    /// The module class, which names the chunk classes (see
+    /// `module::chunk_class`).
+    pub(crate) class_name: &'a str,
+    /// Per defined function, its chunk.
+    pub(crate) chunks: &'a [u32],
+}
+
+/// Emits `public static function f{func_idx}($this, ...)` for a defined
+/// function, a method of its chunk class (where `$this` becomes `$self`).
 pub(crate) fn emit_function(
     m: &ModuleInfo<'_>,
     func_idx: u32,
     body: &FunctionBody<'_>,
     options: &Options,
-    (checked, tail_funcs): (bool, &[bool]),
+    ctx: &Context<'_>,
     outer: &mut Out,
 ) -> Result<(), Error> {
     let ft = m.type_of_func(func_idx);
@@ -168,8 +188,15 @@ pub(crate) fn emit_function(
     // the end
     let mut out = outer.nested();
     let int32 = options.target == Target::Int32;
-    let tail = tail_funcs[(func_idx - m.num_imported_funcs) as usize];
-    emit_prologue(func_idx, ft, &local_types, int32, (checked, tail), &mut out);
+    let tail = ctx.tail_funcs[(func_idx - m.num_imported_funcs) as usize];
+    emit_prologue(
+        func_idx,
+        ft,
+        &local_types,
+        int32,
+        (ctx.checked, tail),
+        &mut out,
+    );
 
     let num_locals = local_types.len();
     let mut cg = FuncGen {
@@ -200,14 +227,16 @@ pub(crate) fn emit_function(
         extra_vars: 0,
         uses_try: false,
         int32,
-        checked,
-        tail_funcs,
+        ctx,
+        chunk: ctx.chunks[(func_idx - m.num_imported_funcs) as usize],
         try_depth: 0,
         tail,
         precision: options.precision,
 
         mem_uses: vec![0; m.types().memory_count() as usize],
+        table_uses: [0; 2],
         bounds: Bounds::new(num_locals),
+        unsigned: vec![],
     };
     for op in body.get_operators_reader()? {
         cg.op(&op?)?;
@@ -216,33 +245,52 @@ pub(crate) fn emit_function(
     // split i64s may double the variables
     let factor = if int32 { 2 } else { 1 };
     let mem_uses = std::mem::take(&mut cg.mem_uses);
-    let aliased: Vec<usize> = (0..mem_uses.len())
-        .filter(|&i| mem_uses[i] >= ops::ALIAS_USES)
-        .collect();
-    let max_height = factor * (cg.max_height + cg.max_temps) + cg.extra_vars + aliased.len();
+    let table_uses = cg.table_uses;
+    let unsigned = std::mem::take(&mut cg.unsigned);
+    let max_height = factor * (cg.max_height + cg.max_temps) + cg.extra_vars;
 
     out.outdent();
     out.line("}");
-    let mut text = out.into_string();
+    let (text, aliases) = resolve_aliases(out.into_string(), &mem_uses, table_uses);
+    let (text, unsigned_vars) = resolve_unsigned(&text, &unsigned);
+    let cost = frame_cost(
+        factor * num_locals,
+        max_height + aliases + unsigned_vars,
+        text.lines().count(),
+    );
+    outer.raw(&text.replace(COST, &cost.to_string()));
+    if tail {
+        emit_trampoline(func_idx, ft, int32, outer);
+    }
+    Ok(())
+}
+
+/// Replaces the placeholders of memories (see [`FuncGen::mem`]) and byte tables
+/// (see [`FuncGen::byte_table`]): by local aliases, set in the prologue, where
+/// they are used often enough, else by the property. Returns the text and the
+/// number of aliases.
+fn resolve_aliases(mut text: String, mem_uses: &[u32], table_uses: [u32; 2]) -> (String, usize) {
+    let mut lines = vec![];
     for (i, &uses) in mem_uses.iter().enumerate().filter(|(_, u)| **u > 0) {
         let var = if uses >= ops::ALIAS_USES {
+            lines.push(format!("$m{i} = &$this->m{i};"));
             format!("$m{i}")
         } else {
             format!("$this->m{i}")
         };
         text = text.replace(&format!("@@M{i}@@"), &var);
     }
-    let alias_lines: Vec<String> = aliased
-        .iter()
-        .map(|i| format!("$m{i} = &$this->m{i};"))
-        .collect();
-    let text = replace_line(&text, ALIASES, &alias_lines);
-    let cost = frame_cost(factor * num_locals, max_height, text.lines().count());
-    outer.raw(&text.replace(COST, &cost.to_string()));
-    if tail {
-        emit_trampoline(func_idx, ft, int32, outer);
+    for t in ops::ByteTable::ALL {
+        let (name, property) = (t.name(), format!("Memory::${}", t.name()));
+        let var = if table_uses[t as usize] >= ops::ALIAS_USES {
+            lines.push(format!("${name} = {property};"));
+            format!("${name}")
+        } else {
+            property
+        };
+        text = text.replace(&t.token(), &var);
     }
-    Ok(())
+    (replace_line(&text, ALIASES, &lines), lines.len())
 }
 
 /// The `f{i}` of a function that makes tail calls: calls its body `t{i}` and
@@ -252,12 +300,15 @@ fn emit_trampoline(func_idx: u32, ft: &FuncType, int32: bool, out: &mut Out) {
     let (params, args, ret) = signature_parts(ft, int32);
     out.line("");
     out.line(format!(
-        "private function f{func_idx}({}): {ret}",
-        params.join(", ")
+        "public static function f{func_idx}({}): {ret}",
+        this_first(&params).join(", ")
     ));
     out.line("{");
     out.indent();
-    out.line(format!("$r = $this->t{func_idx}({});", args.join(", ")));
+    out.line(format!(
+        "$r = self::t{func_idx}({});",
+        this_first(&args).join(", ")
+    ));
     out.line("while ($r instanceof TailCall) {");
     out.indent();
     out.line("$r = ($r->fn)(...$r->args);");
@@ -270,9 +321,20 @@ fn emit_trampoline(func_idx: u32, ft: &FuncType, int32: bool, out: &mut Out) {
     out.line("}");
 }
 
+/// The parameters or arguments of a defined function's static method: the
+/// instance, then the function's.
+pub(crate) fn this_first(rest: &[String]) -> Vec<String> {
+    std::iter::once("$this".to_string())
+        .chain(rest.iter().cloned())
+        .collect()
+}
+
 /// The parameter declarations, argument variables and return type of a function;
 /// a split i64 (Int32 target) is passed as two ints, `$l{i}` and `$l{i}h`.
-fn signature_parts(ft: &FuncType, int32: bool) -> (Vec<String>, Vec<String>, &'static str) {
+pub(crate) fn signature_parts(
+    ft: &FuncType,
+    int32: bool,
+) -> (Vec<String>, Vec<String>, &'static str) {
     let mut params = vec![];
     let mut args = vec![];
     for (i, t) in ft.params().iter().enumerate() {
@@ -289,6 +351,30 @@ fn signature_parts(ft: &FuncType, int32: bool) -> (Vec<String>, Vec<String>, &'s
         _ => "array",
     };
     (params, args, ret)
+}
+
+/// Replaces the bounds check tokens (`@@U{token}@@`, see the memory ops): with the
+/// assignment of the unsigned address to `$u{n}` where an access uses it, else
+/// with nothing. Returns the text and the number of `$u` variables.
+fn resolve_unsigned(text: &str, tokens: &[(u32, bool)]) -> (String, usize) {
+    let vars: HashSet<u32> = tokens.iter().filter(|t| t.1).map(|t| t.0).collect();
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("@@U") {
+        result.push_str(&rest[..at]);
+        let after = &rest[at + 3..];
+        let digits = after.find("@@").expect("a closed token");
+        let token: usize = after[..digits].parse().expect("a token number");
+        let (local, used) = tokens[token];
+        if used {
+            result.push_str("$u");
+            result.push_str(&local.to_string());
+            result.push_str(" = ");
+        }
+        rest = &after[digits + 2..];
+    }
+    result.push_str(rest);
+    (result, vars.len())
 }
 
 /// Replaces the line holding `token` by `lines`, at its indentation.
@@ -324,8 +410,8 @@ fn emit_prologue(
     let (params, _, ret) = signature_parts(ft, int32);
     let (name, ret) = if tail { ("t", "mixed") } else { ("f", ret) };
     out.line(format!(
-        "private function {name}{func_idx}({}): {ret}",
-        params.join(", ")
+        "public static function {name}{func_idx}({}): {ret}",
+        this_first(&params).join(", ")
     ));
     out.line("{");
     out.indent();
@@ -365,6 +451,7 @@ impl FuncGen<'_, '_> {
             || self.call_op(op)
             || self.variable_op(op)
             || self.memory_op(op)
+            || self.atomic_op(op)
             || self.table_op(op)
             || self.numeric_op(op)
             || self.simd_op(op)

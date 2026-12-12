@@ -91,22 +91,10 @@ final class WasmtimeTest extends TestCase
         self::assertNull(Wasmtime::build([], 'x86_64-linux'));
     }
 
-    public function testTakesAnInstalledReleaseOnlyFromAPrivateDirectory(): void
-    {
-        $binary = $this->fakeRelease('50.0.3');
-
-        chmod($this->directory, 0o755);
-        self::assertNotSame($binary, Wasmtime::find(new Workspace($this->directory))?->path, 'a directory others can write to is ignored');
-
-        chmod($this->directory, 0o700);
-        self::assertSame($binary, Wasmtime::find(new Workspace($this->directory))?->path);
-    }
-
     public function testTakesTheNewestInstalledReleaseUnlessOneIsPinned(): void
     {
         $old = $this->fakeRelease('9.0.4');
         $new = $this->fakeRelease('10.0.0');
-        chmod($this->directory, 0o700);
 
         self::assertSame($new, Wasmtime::find(new Workspace($this->directory))?->path);
         self::assertSame($old, Wasmtime::find(new Workspace($this->directory), '9.0.4')?->path);

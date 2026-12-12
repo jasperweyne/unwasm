@@ -77,6 +77,14 @@ final class InstantiateTest extends TestCase
     }
 
     #[DataProvider('engines')]
+    public function testCallsTheExportedFunctionsWhenNoneAreDeclared(string $engine): void
+    {
+        $lib = self::engine($engine)->instantiate(self::module(), new Command(['lib', 'a']));
+
+        self::assertSame([2], $lib->call('argc'));
+    }
+
+    #[DataProvider('engines')]
     public function testEndsACallToProcExitWithAProcExit(string $engine): void
     {
         $lib = self::engine($engine)->instantiate(self::module(), functions: self::FUNCTIONS);

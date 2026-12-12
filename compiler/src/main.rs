@@ -19,7 +19,7 @@
 use std::io::Read;
 use std::process::ExitCode;
 
-use unwasm_compiler::cli::{self, Command, USAGE};
+use unwasm_compiler::cli::{self, Command, Output, USAGE};
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1)) {
@@ -34,7 +34,7 @@ fn main() -> ExitCode {
 fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
     let invocation = cli::parse_args(args)?;
     if matches!(invocation.command, Command::Help | Command::Version) {
-        print!("{}", cli::run(&invocation, &[])?);
+        print!("{}", cli::run(&invocation, &[])?.encode());
         return Ok(());
     }
     let input = invocation.input.as_deref().ok_or(USAGE)?;
@@ -47,11 +47,23 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<(), String> {
     } else {
         std::fs::read(input).map_err(|e| format!("cannot read {input}: {e}"))?
     };
-    let php = cli::run(&invocation, &bytes)?;
-    if let Some(path) = &invocation.output {
-        std::fs::write(path, php).map_err(|e| format!("cannot write {path}: {e}"))
-    } else {
-        print!("{php}");
-        Ok(())
+    match (cli::run(&invocation, &bytes)?, invocation.output.as_deref()) {
+        (output @ Output::Text(_), None) | (output, Some("-")) => {
+            print!("{}", output.encode());
+            Ok(())
+        }
+        (Output::Text(php), Some(path)) => {
+            std::fs::write(path, php).map_err(|e| format!("cannot write {path}: {e}"))
+        }
+        (Output::Files(files), dir) => {
+            let dir = dir.unwrap_or(".");
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {dir}: {e}"))?;
+            for file in files {
+                let path = std::path::Path::new(dir).join(&file.path);
+                std::fs::write(&path, file.contents)
+                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            }
+            Ok(())
+        }
     }
 }

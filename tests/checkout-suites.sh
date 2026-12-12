@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-for s in spec/3.0:/test/ wasi-testsuite:/tests/*/testsuite/wasm32-wasip1/ \
+for s in spec/3.0:/test/ spec/threads:/test/core/threads/ wasi-testsuite:/tests/*/testsuite/wasm32-wasip1/ \
   wasmtime-testsuite:/tests/misc_testsuite/ wasmer-testsuite:/tests/wast/wasmer/; do
   p=tests/${s%%:*}
   if [ ! -e "$p/.git" ]; then
@@ -16,6 +16,6 @@ for s in spec/3.0:/test/ wasi-testsuite:/tests/*/testsuite/wasm32-wasip1/ \
     # into .git/modules/, as `git submodule update` clones
     git submodule absorbgitdirs "$p"
   fi
-  git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$(git rev-parse "HEAD:$p")"
+  git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$(git rev-parse ":$p")"
   git -C "$p" checkout -q --detach FETCH_HEAD
 done

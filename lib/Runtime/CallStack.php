@@ -53,15 +53,22 @@ final class CallStack
      */
     private const DEFAULT_MEMORY_LIMIT = 128 << 20;
 
-    /** Slots in use. */
-    public static int $used = 0;
+    /**
+     * Slots in use. Untyped, as both are: every checked call updates it, and
+     * PHP checks the type of a typed static property on every update.
+     *
+     * @var int
+     */
+    public static $used = 0;
 
     /**
      * Slots at which "call stack exhausted" is trapped. Hosts may set it; 0
      * (the initial value) takes the default on first use: a quarter of
      * memory_limit (see {@see self::defaultLimit()}).
+     *
+     * @var int
      */
-    public static int $limit = 0;
+    public static $limit = 0;
 
     /**
      * Called by generated code when $used passes $limit: takes the default
@@ -70,12 +77,18 @@ final class CallStack
     public static function exceeded(): void
     {
         if (0 === self::$limit) {
-            self::$limit = self::defaultLimit(Platform::memoryLimit());
+            self::$limit = self::limit();
             if (self::$used <= self::$limit) {
                 return;
             }
         }
         throw Trap::callStackExhausted();
+    }
+
+    /** The limit in effect: $limit, or the default while it is 0. */
+    public static function limit(): int
+    {
+        return 0 !== self::$limit ? self::$limit : self::defaultLimit(Platform::memoryLimit());
     }
 
     /**

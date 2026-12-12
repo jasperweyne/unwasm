@@ -16,7 +16,13 @@
 
 //! Tests of the public compiler API.
 
-use unwasm_compiler::{CODE_VERSION, Error, Options, Precision, Target, compile};
+use unwasm_compiler::{CODE_VERSION, Error, Options, Precision, Target};
+
+/// The files of a module, one after another.
+fn compile(input: &[u8], fqcn: &str, options: &Options) -> Result<String, Error> {
+    unwasm_compiler::compile(input, fqcn, options)
+        .map(|files| files.into_iter().map(|f| f.contents).collect())
+}
 
 const ADD: &str = r#"(module
   (func $add (export "add") (param i32 i32) (result i32)
@@ -29,7 +35,9 @@ fn compiles_text_to_a_php_class() {
     let php = compile(ADD.as_bytes(), "App\\Wasm\\Adder", &Options::default()).expect("compiles");
     assert!(php.starts_with("<?php\n"));
     assert!(php.contains("namespace App\\Wasm;\n"));
-    assert!(php.contains("final class Adder extends CompiledModule"));
+    assert!(php.contains("class Adder extends CompiledModule"));
+    assert!(php.contains("abstract class AdderChunk0 extends Adder"));
+    assert!(php.contains("public static function f0($self, int $l0, int $l1): int"));
     assert!(php.contains("\"add\" => ['func', 0],"));
     assert!(php.contains("// func[0] add"));
     assert!(php.contains("return (($l0 + $l1) << 32 >> 32);"));
@@ -106,8 +114,10 @@ fn int32_target_splits_i64() {
     let php = compile(wat.as_bytes(), "M", &int32).expect("compiles");
     assert!(php.contains("use UnWasm\\Runtime\\Math\\Target32\\I64;"));
     assert!(php.contains("public const TARGET = 'int32';"));
-    assert!(php.contains("new FuncRef(\"II:I\", $this->f0(...), true)"));
-    assert!(php.contains("private function f0(int $l0, int $l0h, int $l1, int $l1h): int"));
+    assert!(php.contains("new FuncRef(\"II:I\", fn ($l0, $l0h, $l1, $l1h) => MChunk0::f0($this, $l0, $l0h, $l1, $l1h), true)"));
+    assert!(
+        php.contains("public static function f0($self, int $l0, int $l0h, int $l1, int $l1h): int")
+    );
     assert!(php.contains("I64::$regHi = $s0h;"));
     // no int literal outside the i32 range
     let wide = "(module (func (result i64) (i64.const 0x123456789)))";
@@ -127,7 +137,7 @@ fn compiles_wast_scripts_to_plans() {
     );
     let plan = compile_wast(&script, "Spec\\T", &Options::default()).expect("compiles");
     assert!(plan.contains("namespace Spec\\T {"));
-    assert!(plan.contains("final class M0 extends CompiledModule"));
+    assert!(plan.contains("class M0 extends CompiledModule"));
     assert!(plan.contains(
         "['type' => 'assert_return', 'line' => 6, 'action' => ['invoke', null, \"add\", \
          [['i32', 1], ['i32', 2]]], 'expected' => [['i32', 3]]],"
@@ -165,7 +175,7 @@ fn reuses_bounds_checks_and_aliases_memory() {
     // the first store checks 4 bytes; the store at offset 1 is covered, the
     // load at offset 2 (to byte 6) is not
     assert_eq!(leaf.matches("memoryOutOfBounds").count(), 2);
-    assert!(leaf.contains("$m0 = &$this->m0;"));
+    assert!(leaf.contains("$m0 = &$self->m0;"));
     assert!(leaf.contains("$m0[$ea] = \"\\x07\";"));
 }
 
@@ -230,10 +240,10 @@ fn simd_lowers_to_strings() {
                  (i64x2.extract_lane 1 (v128.load (local.get 0)))))";
     let php = compile(wat.as_bytes(), "M", &Options::default()).expect("compiles");
     assert!(php.contains("use UnWasm\\Runtime\\Math\\V128;"));
-    assert!(php.contains("private function f0(string $l0, string $l1): string"));
+    assert!(php.contains("public static function f0($self, string $l0, string $l1): string"));
     assert!(php.contains("return (V128::i32x4Add($l0, $l1) & $l1);"));
-    assert!(php.contains("\\substr($this->m0, $ea, 16)"));
-    assert!(php.contains("return V128::i64x2ExtractLane(\\substr($this->m0, $ea, 16), 1);"));
+    assert!(php.contains("\\substr($self->m0, $ea, 16)"));
+    assert!(php.contains("return V128::i64x2ExtractLane(\\substr($self->m0, $ea, 16), 1);"));
     // the int32 target reads an i64 lane as two i32 lanes
     let int32 = Options {
         target: Target::Int32,
@@ -265,11 +275,11 @@ fn folds_single_use_values_in_order() {
     // a load folds into its use
     assert!(g.contains("$l1 = (\\unpack('V', $m0, $ea)[1] << 32 >> 32);"));
     // so do call results, into the next statement
-    assert!(g.contains("$l0 = $this->f0($this->f0($l0));"));
-    assert!(g.contains("if (($this->f0($l0) === 5)) {"));
+    assert!(g.contains("$l0 = self::f0($self, self::f0($self, $l0));"));
+    assert!(g.contains("if ((self::f0($self, $l0) === 5)) {"));
     // a pending load is evaluated before a call
     assert!(g.contains(
-        "$s0 = (\\unpack('V', $m0, $ea)[1] << 32 >> 32);\n$l1 = (($s0 + $this->f0($l0)) << 32 >> 32);"
+        "$s0 = (\\unpack('V', $m0, $ea)[1] << 32 >> 32);\n$l1 = (($s0 + self::f0($self, $l0)) << 32 >> 32);"
     ));
-    assert!(g.contains("$s0 = $this->f0($l0);\n$ea = ($s0 & 0xFFFFFFFF);"));
+    assert!(g.contains("$s0 = self::f0($self, $l0);\n$ea = ($s0 & 0xFFFFFFFF);"));
 }

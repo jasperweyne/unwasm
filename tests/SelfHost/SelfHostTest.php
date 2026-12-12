@@ -33,8 +33,9 @@ use UnWasm\Tests\TestCompiler;
 /**
  * The self-hosted compiler (compiler.wasm transpiled to PHP, built with
  * `composer build:selfhost`) must produce exactly what the native compiler
- * produces. The production builds (var/selfhost/compiler-*.php) have no `.wast`
- * support; the testing builds (compiler-wast-*.php) have.
+ * produces. The production builds (var/selfhost/compiler-int64 and -int32)
+ * have no `.wast` support; the testing builds (compiler-wast-int64, -int32)
+ * have.
  */
 final class SelfHostTest extends TestCase
 {
@@ -115,7 +116,15 @@ final class SelfHostTest extends TestCase
         // the flags of `composer build:selfhost`
         $args = ['compile', '--class', 'UnWasm\\SelfHosted\\Int64\\Compiler', '--target', 'int64', '--fast', 'i32,f32', '--no-bounds-checks'];
         $stage2 = $compiler->run($args, (string) file_get_contents($wasm));
-        self::assertTrue($stage2 === file_get_contents($compiler->file), 'stage 2 differs from stage 1');
+        // stage 1's files, as the compiler gives them (see Compiler::run())
+        $files = glob(dirname($compiler->file).'/*.php') ?: [];
+        natsort($files); // Compiler.php, CompilerChunk0.php, ..., CompilerChunk10.php
+        $stage1 = '';
+        foreach ($files as $file) {
+            $contents = (string) file_get_contents($file);
+            $stage1 .= basename($file)."\0".strlen($contents)."\0$contents";
+        }
+        self::assertTrue($stage2 === $stage1, 'stage 2 differs from stage 1');
     }
 
     /**
@@ -145,7 +154,7 @@ final class SelfHostTest extends TestCase
     /** The build with `.wast` support for a target, from var/selfhost. */
     private static function testingBuild(Target $target): ?PhpLibCompiler
     {
-        $file = dirname(__DIR__, 2)."/var/selfhost/compiler-wast-{$target->value}.php";
+        $file = dirname(__DIR__, 2)."/var/selfhost/compiler-wast-{$target->value}/Compiler.php";
         $class = 'UnWasm\\SelfHosted\\Wast\\'.ucfirst($target->value).'\\Compiler';
 
         return is_file($file) ? new PhpLibCompiler($file, $class) : null;

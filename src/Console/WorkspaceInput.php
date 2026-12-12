@@ -34,7 +34,7 @@ final class WorkspaceInput
 {
     public static function configure(Command $command): void
     {
-        $command->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'the workspace directory, private to this user: modules compiled to PHP (code/), Wasmtime and Node.js keep their files there (default: unwasm-<uid> in the system temporary directory, else var/work-<uid> in the package, else memory when neither can be written)');
+        $command->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'the workspace directory: modules compiled to PHP (code/) and the file cache of OPcache (opcache/), Wasmtime and Node.js keep their files there (default: unwasm-<uid> in the system temporary directory, else var/work-<uid> in the package, else memory when neither can be written)');
     }
 
     public static function read(InputInterface $input): Workspace

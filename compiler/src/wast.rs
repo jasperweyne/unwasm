@@ -16,7 +16,8 @@
 
 //! Compiles a `.wast` script into a "script plan": a PHP file declaring one
 //! class per module and returning the list of commands, which the PHP
-//! `UnWasm\Tests\Wast\Runner` executes.
+//! `UnWasm\Tests\Wast\Runner` executes. A `thread` command (the threads
+//! proposal) holds the commands of its thread.
 
 mod values;
 
@@ -79,7 +80,12 @@ impl PlanBuilder<'_> {
         let bytes = module
             .encode()
             .map_err(|e| Error::Malformed(e.to_string()))?;
-        compile_class(&bytes, class_name, &self.options)
+        // the classes in the plan's file, the chunks with the module class
+        let classes = compile_class(&bytes, class_name, &self.options)?;
+        Ok(std::iter::once(classes.module)
+            .chain(classes.chunks)
+            .collect::<Vec<_>>()
+            .join("\n"))
     }
 
     /// Compiles a module; returns `'class' => ..., 'error' => ...` fields.
@@ -155,6 +161,24 @@ impl PlanBuilder<'_> {
                     id(module)
                 );
                 self.push("register", span, &fields);
+            }
+            WastDirective::Thread(thread) => {
+                // the thread's commands, collected apart
+                let outer = std::mem::take(&mut self.commands);
+                for directive in thread.directives {
+                    self.directive(directive);
+                }
+                let commands = std::mem::replace(&mut self.commands, outer);
+                let fields = format!(
+                    "'name' => {}, 'shared' => {}, 'commands' => [{}]",
+                    id(Some(thread.name)),
+                    id(thread.shared_module),
+                    commands.join(" ")
+                );
+                self.push("thread", span, &fields);
+            }
+            WastDirective::Wait { thread, .. } => {
+                self.push("wait", span, &format!("'thread' => {}", id(Some(thread))));
             }
             WastDirective::Invoke(invoke) => {
                 self.push(

@@ -171,13 +171,7 @@ final class TestCompiler implements Compiler
      */
     public function module(string $source, Target $target = Target::Int64): string
     {
-        $class = sprintf('UnWasm\\Tests\\Compiled\\%s\\M%s', ucfirst($target->value), hash('xxh128', $source));
-        require_once $this->file(['compile', '--class', $class, '--target', $target->value], $source);
-        if (!is_a($class, CompiledModule::class, true)) {
-            Assert::fail("$class is not a compiled module");
-        }
-
-        return $class;
+        return $this->phpEngine($target)->load($source);
     }
 
     /**

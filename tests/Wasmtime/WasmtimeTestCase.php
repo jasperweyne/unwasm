@@ -28,8 +28,8 @@ use UnWasm\Tests\Wast\WastTestCase;
  * Wasmtime's own scripts (tests/misc_testsuite of the tests/wasmtime-testsuite
  * submodule): regression tests of its compilers, mostly for features of
  * WebAssembly 3.0. A script names the features and options it needs in
- * `;;! name = value` lines; scripts that need others (threads, components, fuel,
- * stack switching, Wasmtime options) are left out, as are the directories of
+ * `;;! name = value` lines; scripts that need others (components, fuel, stack
+ * switching, Wasmtime options) are left out, as are the directories of
  * components and fuel.
  *
  * The runner does as Wasmtime's: a named module is registered under its name,
@@ -41,7 +41,7 @@ abstract class WasmtimeTestCase extends WastTestCase
     /** The features of the `;;!` lines that unwasm implements. */
     private const FEATURES = [
         'bulk_memory', 'exceptions', 'extended_const', 'function_references', 'gc',
-        'memory64', 'multi_memory', 'reference_types', 'relaxed_simd', 'simd', 'tail_call',
+        'memory64', 'multi_memory', 'reference_types', 'relaxed_simd', 'simd', 'tail_call', 'threads',
     ];
 
     /**
@@ -58,9 +58,6 @@ abstract class WasmtimeTestCase extends WastTestCase
         'gc/alias-region-exn-tag' => 'has components',
         'gc/alias-region-gc-field-inlining' => 'has components',
         'gc/alias-region-struct-subtype' => 'has components',
-        'gc/issue-13417' => 'runs threads (thread, wait)',
-        'pooling-drop-out-of-order' => 'runs threads (thread, wait)',
-        'pooling-oob-on-reuse' => 'runs threads (thread, wait)',
     ];
 
     /**
@@ -75,7 +72,10 @@ abstract class WasmtimeTestCase extends WastTestCase
      * - array.copy on null traps with "null array reference", not "null
      *   reference";
      * - a data segment out of bounds traps at instantiation, as the
-     *   specification has it since 2.0, rather than failing to link.
+     *   specification has it since 2.0, rather than failing to link;
+     * - a wait on a memory that is not shared traps with "expected shared
+     *   memory" (the threads proposal's message), not "atomic wait on
+     *   non-shared memory".
      */
     protected const KNOWN_DEVIATIONS = [
         'function-references/call_indirect:42' => 'assert_trap',
@@ -93,6 +93,8 @@ abstract class WasmtimeTestCase extends WastTestCase
         'gc/array-copy-non-gc-refs:233' => 'assert_trap',
         'gc/array-copy-non-gc-refs:250' => 'assert_trap',
         'memory64/bounds:4' => 'assert_unlinkable',
+        'threads/atomics_wait_address:75' => 'assert_trap',
+        'threads/atomics_wait_address:76' => 'assert_trap',
     ];
 
     public static function scripts(): iterable

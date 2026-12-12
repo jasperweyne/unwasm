@@ -37,6 +37,7 @@ use UnWasm\Engine\WasmtimeEngine;
 use UnWasm\Tests\TestCompiler;
 use UnWasm\Tests\TestWasmtime;
 use UnWasm\Tests\TestWorkspace;
+use UnWasm\Tests\Wabt;
 use UnWasm\Workspace;
 
 /**
@@ -109,6 +110,18 @@ final class AutoEngineTest extends TestCase
         self::assertInstanceOf(NodeEngine::class, $engine->engine());
         self::assertInstanceOf(NodeEngine::class, $engine->engine("\0asm\x01\0\0\0"));
         self::assertSame($php, $engine->engine('(module)'), 'the text format goes on to the next engine');
+    }
+
+    public function testTakesNoNodeOrWasmtimeForThreads(): void
+    {
+        $php = TestCompiler::get()->phpEngine();
+        $engines = [new WasmtimeEngine(TestWasmtime::get()), $php];
+        if (null !== ($node = Node::find())) {
+            array_unshift($engines, new NodeEngine($node));
+        }
+        $threads = Wabt::binary((string) file_get_contents(EngineTestCase::FIXTURES.'/threads.wat'));
+
+        self::assertSame($php, (new AutoEngine($engines))->engine($threads));
     }
 
     public function testSaysWhyNoEngineIsAvailable(): void

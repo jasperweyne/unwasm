@@ -270,7 +270,8 @@ final class Wasmtime
      * The command line running a module (precompiled), with `wasmtime run`
      * options before it and the module's arguments after it. Preloaded modules
      * (precompiled too) are instantiated first, for the module to import from
-     * by their name.
+     * by their name. Shared memories (the threads proposal) are allowed, as in
+     * the other engines.
      *
      * @param list<string>          $options
      * @param list<string>          $args
@@ -286,7 +287,7 @@ final class Wasmtime
             array_push($options, '--preload', "$name=".$this->precompile($module));
         }
 
-        return [$this->path, 'run', '-C', 'cache=n', '--allow-precompiled', ...$options, $this->precompile($wasm), ...$args];
+        return [$this->path, 'run', '-C', 'cache=n', '-W', 'shared-memory=y', '--allow-precompiled', ...$options, $this->precompile($wasm), ...$args];
     }
 
     /**
@@ -333,7 +334,7 @@ final class Wasmtime
 
     /**
      * The binary of a release installed in the workspace ($version, or the
-     * newest); null when there is none, or the directory is not private.
+     * newest); null when there is none.
      */
     private static function installed(Workspace $workspace, ?string $version): ?string
     {
@@ -351,16 +352,8 @@ final class Wasmtime
                 $best = [$v, $binary];
             }
         }
-        if (null === $best) {
-            return null;
-        }
-        try {
-            $workspace->directory('wasmtime');
-        } catch (\RuntimeException) {
-            return null;
-        }
 
-        return $best[1];
+        return $best[1] ?? null;
     }
 
     /**

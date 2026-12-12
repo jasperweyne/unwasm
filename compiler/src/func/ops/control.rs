@@ -483,14 +483,16 @@ impl FuncGen<'_, '_> {
     /// Reclaims a single result for the `return` (unless the stack budget is
     /// charged back first: the result must be evaluated before that).
     fn reclaim_result(&mut self) {
-        if !self.checked && self.frames[0].results.len() == 1 {
+        if !self.ctx.checked && self.frames[0].results.len() == 1 {
             self.reclaim_top();
         }
     }
 
     /// Charges the stack budget back before the function returns.
     pub(in crate::func) fn uncharge(&self) -> Option<String> {
-        self.checked.then(|| format!("CallStack::$used -= {COST};"))
+        self.ctx
+            .checked
+            .then(|| format!("CallStack::$used -= {COST};"))
     }
 
     fn return_stmts(&self) -> Vec<String> {

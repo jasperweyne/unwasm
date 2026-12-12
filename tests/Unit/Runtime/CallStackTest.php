@@ -23,6 +23,7 @@ namespace UnWasm\Tests\Unit\Runtime;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use UnWasm\Runtime\CallStack;
+use UnWasm\Runtime\Platform;
 
 /**
  * The default limit; the trap past it is tested by the spec suites
@@ -34,6 +35,19 @@ final class CallStackTest extends TestCase
     public function testDefaultsToAQuarterOfTheMemoryLimit(): void
     {
         self::assertSame((128 << 20) / 16, CallStack::defaultLimit(512 << 20));
+    }
+
+    public function testTheLimitInEffectIsTheDefaultUntilSet(): void
+    {
+        $limit = CallStack::$limit;
+        try {
+            CallStack::$limit = 0;
+            self::assertSame(CallStack::defaultLimit(Platform::memoryLimit()), CallStack::limit());
+            CallStack::$limit = 42;
+            self::assertSame(42, CallStack::limit());
+        } finally {
+            CallStack::$limit = $limit;
+        }
     }
 
     public function testAssumesPhpsDefaultMemoryLimitWhenUnlimited(): void

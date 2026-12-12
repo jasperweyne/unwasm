@@ -65,4 +65,11 @@ final class NodeEngineTest extends EngineTestCase
         self::assertGreaterThanOrEqual(Node::MINIMUM_VERSION, (int) $node->version());
         self::assertSame('', (new Node('/nonexistent/node', TestWorkspace::get()))->version());
     }
+
+    public function testRunsThreads(): void
+    {
+        $this->expectException(CompileException::class);
+        $this->expectExceptionMessage('Node.js runs no wasi-threads modules');
+        $this->engine()->run($this->module((string) file_get_contents(self::FIXTURES.'/threads.wat')), new Command());
+    }
 }

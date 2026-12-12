@@ -17,6 +17,7 @@
 //! Code generation per instruction family, as methods of
 //! [`FuncGen`](super::FuncGen).
 
+mod atomic;
 mod call;
 mod control;
 mod gc;
@@ -27,4 +28,4 @@ mod pair;
 mod simd;
 mod table;
 mod variable;
-pub(super) use memory::ALIAS_USES;
+pub(super) use memory::{ALIAS_USES, ByteTable};

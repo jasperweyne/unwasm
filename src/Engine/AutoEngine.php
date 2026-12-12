@@ -35,10 +35,11 @@ use UnWasm\Workspace;
  * your own, or by name:
  *
  * - node: NodeEngine, with a Node.js that is installed (Node::find()). It takes
- *   the binary format only: a module in the text format goes to the next engine;
+ *   the binary format only, and no modules that spawn threads (wasi-threads):
+ *   those go to the next engine;
  * - wasmtime: WasmtimeEngine, with a Wasmtime that is there (Wasmtime::find())
  *   or, given an HTTP client, installed now (Wasmtime::install(): the latest
- *   release);
+ *   release). It takes no modules that spawn threads either;
  * - php: PhpEngine, with the compile options given; always available.
  *
  * It makes the engines it is named, with what they need, when they are first
@@ -115,10 +116,10 @@ final class AutoEngine implements Engine
     }
 
     /**
-     * @param array<string, array{list<string>, list<string>}> $functions
-     * @param list<string>                                     $memories
+     * @param ?array<string, array{list<string>, list<string>}> $functions
+     * @param list<string>                                      $memories
      */
-    public function instantiate(string $wasm, Command $command = new Command(), array $functions = [], array $memories = ['memory']): ModuleInstance
+    public function instantiate(string $wasm, Command $command = new Command(), ?array $functions = null, array $memories = ['memory']): ModuleInstance
     {
         return $this->engine($wasm)->instantiate($wasm, $command, $functions, $memories);
     }
@@ -137,6 +138,8 @@ final class AutoEngine implements Engine
                 $missing[] = $found;
             } elseif (null !== $wasm && $found instanceof NodeEngine && !str_starts_with($wasm, "\0asm")) {
                 $missing[] = 'node: it takes the binary format only';
+            } elseif (null !== $wasm && ($found instanceof NodeEngine || $found instanceof WasmtimeEngine) && Module::spawnsThreads($wasm)) {
+                $missing[] = ($found instanceof NodeEngine ? 'node' : 'wasmtime').': it runs no wasi-threads modules';
             } else {
                 if ($found !== $this->picked) {
                     $this->logger->info('unwasm: running modules in {engine}', ['engine' => $found::class]);

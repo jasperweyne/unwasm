@@ -36,12 +36,6 @@ abstract class WasmerTestCase extends WastTestCase
      * @var array<string, string> script => why
      */
     private const SKIPPED = [
-        'atomic-narrow-rmw' => 'threads (atomics)',
-        'atomic-rmw-add-alias-spill' => 'threads (atomics)',
-        'atomic32' => 'threads (atomics)',
-        'atomic_load' => 'threads (atomics)',
-        'atomic_offset_bug' => 'threads (atomics)',
-        'riscv-issues' => 'threads (atomics)',
         'f32-abs-neg-nan-canonicalization' => "Wasmer's NaN canonicalization: WebAssembly lets NaN payloads through",
         'float-conversion-nan-canonicalization' => "Wasmer's NaN canonicalization: WebAssembly lets NaN payloads through",
         'loop-entry-nan-canonicalization' => "Wasmer's NaN canonicalization: WebAssembly lets NaN payloads through",

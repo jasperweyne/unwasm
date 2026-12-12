@@ -25,7 +25,8 @@ use UnWasm\Engine\Wasmtime\WasmtimeModuleInstance;
 
 /**
  * Runs command modules in a Wasmtime process, precompiled once (see
- * {@see Wasmtime}).
+ * {@see Wasmtime}). A module that spawns threads (wasi-threads) is a
+ * CompileException: Wasmtime runs none since version 47.
  */
 final class WasmtimeEngine implements Engine
 {
@@ -36,21 +37,24 @@ final class WasmtimeEngine implements Engine
 
     public function run(string $wasm, Command $command = new Command()): int
     {
+        Module::refuseThreads($wasm, 'Wasmtime');
         [$options, $args] = Wasmtime::wasi($command);
 
         return $command->run($this->wasmtime->run($wasm, $options, $args));
     }
 
     /**
-     * @param array<string, array{list<string>, list<string>}> $functions
-     * @param list<string>                                     $memories
+     * @param ?array<string, array{list<string>, list<string>}> $functions
+     * @param list<string>                                      $memories
      */
-    public function instantiate(string $wasm, Command $command = new Command(), array $functions = [], array $memories = ['memory']): WasmtimeModuleInstance
+    public function instantiate(string $wasm, Command $command = new Command(), ?array $functions = null, array $memories = ['memory']): WasmtimeModuleInstance
     {
         if (Module::isCommand($wasm)) {
             throw new \InvalidArgumentException('the module is a command (it exports _start): run it with run(), as it takes no calls');
         }
 
-        return new WasmtimeModuleInstance($this->wasmtime, $wasm, $functions, $memories, $command);
+        Module::refuseThreads($wasm, 'Wasmtime');
+
+        return new WasmtimeModuleInstance($this->wasmtime, $wasm, $functions ?? Module::functions($wasm), $memories, $command);
     }
 }

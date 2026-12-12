@@ -18,19 +18,23 @@
 //! self-hosted (wasm32) build, so both produce the same output for the same
 //! request.
 
-use crate::{Options, Target};
+use crate::{Options, OutputFile, Target};
 
 /// Usage text of the command-line interface.
 pub const USAGE: &str = "usage:
-  unwasm compile <module.wasm|module.wat> [--class Fqcn] [options] [-o out.php]
+  unwasm compile <module.wasm|module.wat> [--class Fqcn] [options] [-o dir]
   unwasm wast <script.wast> --namespace Ns [options] [-o out.php]
     (a test script; only builds with the `wast` feature have this command)
   unwasm version
     (the version and source id: builds of the same source share it, and
     produce the same output)
 
-The input `-` is the standard input; without -o the output goes to the
-standard output.
+Instead of a module file, `-` can be specified to use the standard input as a
+webassembly source. `compile` writes the class to Class.php and its chunks of
+functions to ClassChunkN.php, which the class loads when one of their
+functions is first called: in the directory given with `-o`, else the current
+one. `-o -` writes to the standard output: a script's PHP as is, a module's
+files each as its path, a NUL, its length in bytes, a NUL and its contents.
 
 options:
   --target int64|int32  PHP integer model: int64 needs 64-bit PHP, int32 runs
@@ -162,20 +166,51 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Invocation, 
     })
 }
 
-/// Runs a command on the input bytes; returns the generated PHP.
+/// What a command produces.
+#[derive(Debug)]
+pub enum Output {
+    /// Text: the PHP of a script, the version or the usage.
+    Text(String),
+    /// The files of a module.
+    Files(Vec<OutputFile>),
+}
+
+impl Output {
+    /// The output as one string: text as is, and files each as its path, a
+    /// NUL, its length in bytes (decimal), a NUL and its contents.
+    #[must_use]
+    pub fn encode(self) -> String {
+        match self {
+            Output::Text(text) => text,
+            Output::Files(files) => {
+                let mut out = String::new();
+                for f in files {
+                    out.push_str(&f.path);
+                    out.push('\0');
+                    out.push_str(&f.contents.len().to_string());
+                    out.push('\0');
+                    out.push_str(&f.contents);
+                }
+                out
+            }
+        }
+    }
+}
+
+/// Runs a command on the input bytes; returns what it produces.
 ///
 /// # Errors
 ///
 /// Returns a message when the input cannot be compiled.
-pub fn run(invocation: &Invocation, input: &[u8]) -> Result<String, String> {
+pub fn run(invocation: &Invocation, input: &[u8]) -> Result<Output, String> {
     let options = &invocation.options;
     match &invocation.command {
-        Command::Compile { class } => {
-            crate::compile(input, class, options).map_err(|e| e.to_string())
-        }
-        Command::Wast { namespace } => wast(input, namespace, options),
-        Command::Version => Ok(version()),
-        Command::Help => Ok(format!("{USAGE}\n")),
+        Command::Compile { class } => crate::compile(input, class, options)
+            .map(Output::Files)
+            .map_err(|e| e.to_string()),
+        Command::Wast { namespace } => wast(input, namespace, options).map(Output::Text),
+        Command::Version => Ok(Output::Text(version())),
+        Command::Help => Ok(Output::Text(format!("{USAGE}\n"))),
     }
 }
 
@@ -201,7 +236,7 @@ fn wast(_: &[u8], _: &str, _: &Options) -> Result<String, String> {
 
 /// Runs a command given as NUL-separated arguments (the command line without
 /// the input path, e.g. `compile\0--class\0Ns\\Mod`), as the wasm32 build gets
-/// it (see `abi`).
+/// it (see `abi`). The output is encoded as [`Output::encode`] says.
 ///
 /// # Errors
 ///
@@ -209,7 +244,7 @@ fn wast(_: &[u8], _: &str, _: &Options) -> Result<String, String> {
 pub fn execute(args: &[u8], input: &[u8]) -> Result<String, String> {
     let args = std::str::from_utf8(args).map_err(|_| "arguments are not UTF-8".to_string())?;
     let args = args.split('\0').filter(|a| !a.is_empty()).map(String::from);
-    run(&parse_args(args)?, input)
+    run(&parse_args(args)?, input).map(Output::encode)
 }
 
 #[cfg(test)]
@@ -272,8 +307,32 @@ mod tests {
     #[test]
     fn executes_nul_separated_commands() {
         let php = execute(b"compile\0--class\0Ns\\Mod", b"(module)").expect("compiles");
-        assert!(php.contains("final class Mod extends CompiledModule"));
+        assert!(php.contains("class Mod extends CompiledModule"));
         assert!(execute(b"compile", b"(module").is_err());
+    }
+
+    #[test]
+    fn compiles_to_the_class_and_its_chunks() {
+        let wat = b"(module (func (export \"f\")) (func (export \"g\") call 0))";
+        let encoded = execute(b"compile\0--class\0Ns\\Mod", wat).expect("compiles");
+        let Output::Files(files) = run(
+            &parse_args(args("compile --class Ns\\Mod")).expect("parses"),
+            wat,
+        )
+        .expect("compiles") else {
+            panic!("files expected");
+        };
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["Mod.php", "ModChunk0.php"]);
+        assert!(files[0].contents.contains("self::loadChunks("));
+        assert!(files[1].contents.contains("namespace Ns;"));
+        assert!(
+            files[1]
+                .contents
+                .contains("abstract class ModChunk0 extends Mod")
+        );
+        let len = files[0].contents.len();
+        assert!(encoded.starts_with(&format!("Mod.php\0{len}\0<?php")));
     }
 
     #[test]

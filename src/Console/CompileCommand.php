@@ -25,6 +25,7 @@ use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Filesystem\Filesystem;
 use UnWasm\Compiler\Compiler;
 use UnWasm\Compiler\NativeCompiler;
 use UnWasm\Compiler\NodeAppCompiler;
@@ -54,39 +55,41 @@ final class CompileCommand extends ConsoleCommand
     protected function configure(): void
     {
         $this
-            ->setDescription('Compile modules to PHP: into the workspace that run loads them from, or to a class file')
+            ->setDescription('Compile webassembly modules to PHP')
             ->setHelp(<<<'TXT'
-                Compiles modules to PHP and keeps them, as run does on first use when it
-                runs a module compiled to PHP: in the workspace (code/). Give run the same
-                compile options and workspace (--workspace) to load them from there
-                (PhpEngine in PHP code: the same CompileOptions and Workspace). -v prints
-                the class of each module.
+                Compiles webassembly modules to PHP and stores them in the workspace. If given
+                the same settings, the run commands can use this compiled module.
 
-                With --class or -o, it writes one module as a class of its own instead: to
-                the standard output, or to the file given with -o.
+                With --class or -o, it writes one module as a class of its own instead, in the
+                directory given with -o (default: the current one): Class.php, and its
+                functions in chunk classes of a file each, ClassChunkN.php, which load when
+                one of their functions is first called, so a large module loads only what runs.
                 TXT)
             ->addArgument('modules', InputArgument::REQUIRED | InputArgument::IS_ARRAY, 'the modules (.wasm or .wat); - for the standard input')
             ->addOption('class', null, InputOption::VALUE_REQUIRED, 'write the module as this class (fully qualified) instead of to the workspace')
-            ->addOption('output', 'o', InputOption::VALUE_REQUIRED, 'write the class to this file (default: the standard output; class: '.self::CLASS_NAME.')');
+            ->addOption('output', 'o', InputOption::VALUE_REQUIRED, 'write the class to this directory (default: the current one; class: '.self::CLASS_NAME.')');
         WorkspaceInput::configure($this);
         CompileOptionsInput::configure($this);
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        if (null !== $status = OpcacheRestart::run(WorkspaceInput::read($input))) {
+            return $status;
+        }
         /** @var list<string> $modules */
         $modules = $input->getArgument('modules');
-        $file = $input->getOption('output');
+        $dir = $input->getOption('output');
         $class = $input->getOption('class');
-        assert((null === $file || is_string($file)) && (null === $class || is_string($class)));
-        $toClass = null !== $class || null !== $file;
+        assert((null === $dir || is_string($dir)) && (null === $class || is_string($class)));
+        $toClass = null !== $class || null !== $dir;
         if ($toClass && count($modules) > 1) {
             return Errors::report('a class (--class, -o) is one module');
         }
         // the self-hosted compiler needs memory as it would natively
         ini_set('memory_limit', '-1');
 
-        return Errors::catch(static function () use ($input, $output, $modules, $file, $class, $toClass): int {
+        return Errors::catch(static function () use ($input, $output, $modules, $dir, $class, $toClass): int {
             $workspace = WorkspaceInput::read($input);
             $php = new PhpEngine(self::compiler($workspace), CompileOptionsInput::read($input), workspace: $workspace);
             if (!$toClass) {
@@ -96,11 +99,8 @@ final class CompileCommand extends ConsoleCommand
 
                 return self::SUCCESS;
             }
-            $code = $php->compile(self::read($modules[0]), $class ?? self::CLASS_NAME);
-            if (null === $file) {
-                $output->write($code, false, OutputInterface::OUTPUT_RAW);
-            } elseif (false === @file_put_contents($file, $code)) {
-                return Errors::report("cannot write $file");
+            foreach ($php->compile(self::read($modules[0]), $class ?? self::CLASS_NAME) as $path => $contents) {
+                (new Filesystem())->dumpFile(($dir ?? '.')."/$path", $contents);
             }
 
             return self::SUCCESS;

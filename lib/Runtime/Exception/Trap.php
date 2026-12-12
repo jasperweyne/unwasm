@@ -116,4 +116,24 @@ final class Trap extends \RuntimeException
     {
         return new self('call stack exhausted');
     }
+
+    /** An atomic access at an address that is not a multiple of its size. */
+    public static function unalignedAtomic(): self
+    {
+        return new self('unaligned atomic');
+    }
+
+    public static function waitOnUnsharedMemory(): self
+    {
+        return new self('expected shared memory');
+    }
+
+    /**
+     * Every thread waits, none with a timeout: nothing can end the waits,
+     * where a native runtime would hang.
+     */
+    public static function deadlock(): self
+    {
+        return new self('deadlock: every thread waits without a timeout');
+    }
 }

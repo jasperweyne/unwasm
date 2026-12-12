@@ -36,17 +36,17 @@
             "@build",
             "@build:wasm",
             "@php -r \"is_dir('var/selfhost') || mkdir('var/selfhost', 0777, true);\"",
-            "target/release/unwasm compile target/compiler.wasm --class UnWasm\\\\SelfHosted\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-int64.php",
-            "target/release/unwasm compile target/compiler.wasm --class UnWasm\\\\SelfHosted\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-int32.php",
-            "target/release/unwasm compile target/compiler-wast.wasm --class UnWasm\\\\SelfHosted\\\\Wast\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-wast-int64.php",
-            "target/release/unwasm compile target/compiler-wast.wasm --class UnWasm\\\\SelfHosted\\\\Wast\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-wast-int32.php",
-            "target/release/unwasm compile var/selfhost/compiler-wasi.wasm --class UnWasm\\\\SelfHosted\\\\Wasi\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-wasi-int64.php",
-            "target/release/unwasm compile var/selfhost/compiler-wasi.wasm --class UnWasm\\\\SelfHosted\\\\Wasi\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-wasi-int32.php"
+            "target/release/unwasm compile target/compiler.wasm --class UnWasm\\\\SelfHosted\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-int64",
+            "target/release/unwasm compile target/compiler.wasm --class UnWasm\\\\SelfHosted\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-int32",
+            "target/release/unwasm compile target/compiler-wast.wasm --class UnWasm\\\\SelfHosted\\\\Wast\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-wast-int64",
+            "target/release/unwasm compile target/compiler-wast.wasm --class UnWasm\\\\SelfHosted\\\\Wast\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-wast-int32",
+            "target/release/unwasm compile var/selfhost/compiler-wasi.wasm --class UnWasm\\\\SelfHosted\\\\Wasi\\\\Int64\\\\Compiler --target int64 --fast i32,f32 --no-bounds-checks -o var/selfhost/compiler-wasi-int64",
+            "target/release/unwasm compile var/selfhost/compiler-wasi.wasm --class UnWasm\\\\SelfHosted\\\\Wasi\\\\Int32\\\\Compiler --target int32 --fast f32 --no-bounds-checks -o var/selfhost/compiler-wasi-int32"
         ],
         "test": "phpunit",
         "test:unit": "phpunit --testsuite unit",
         "test:spec": "phpunit --testsuite spec",
-        "test:32bit": "docker run --rm -u \"$(id -u):$(id -g)\" --security-opt seccomp=unconfined -v \"$PWD\":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,wasmtime,wasmer,selfhost",
+        "test:32bit": "docker run --rm -u \"$(id -u):$(id -g)\" --security-opt seccomp=unconfined -v \"$PWD\":/app -w /app i386/php:8.2-cli php vendor/bin/phpunit --testsuite unit,spec,wasi,threads,wasmtime,wasmer,selfhost",
         "docs": "cargo doc -p unwasm-compiler --no-deps --document-private-items --open",
         "cs": "php-cs-fixer fix --dry-run --diff",
         "fix": [
@@ -122,7 +122,7 @@
     "scripts-descriptions": {
         "build": "Build the native compiler (the tests build it themselves)",
         "build:wasm": "Build the compiler as wasm32 modules: the library build target/compiler.wasm (production, also var/selfhost/compiler-lib.wasm for Wasmtime) and target/compiler-wast.wasm (with .wast support, for testing), and the WASI build var/selfhost/compiler-wasi.wasm (for Wasmtime)",
-        "build:selfhost": "Build the self-hosted compiler into var/selfhost/: the library build transpiled to PHP (compiler-int*.php, PhpLibCompiler), the WASI build transpiled to PHP (compiler-wasi-*.php, PhpAppCompiler), and the testing builds with .wast support (compiler-wast-*.php)",
+        "build:selfhost": "Build the self-hosted compiler into var/selfhost/: the library build transpiled to PHP (compiler-int*/, PhpLibCompiler), the WASI build transpiled to PHP (compiler-wasi-*/, PhpAppCompiler), and the testing builds with .wast support (compiler-wast-*/)",
         "test:spec": "Run the WebAssembly spec testsuite",
         "test:32bit": "Run the tests on 32-bit PHP in Docker, with what the host compiled into var/tests (run the Int32 tests on the host first)",
         "docs": "Open the compiler's documentation, private items included",

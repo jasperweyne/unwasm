@@ -39,7 +39,9 @@ namespace UnWasm\Compiler;
 interface Compiler
 {
     /**
-     * Runs a compiler command on the input bytes and returns the generated PHP.
+     * Runs a compiler command on the input bytes and returns its standard
+     * output: for `compile`, the files of the module, each its path, a NUL, its
+     * length in bytes, a NUL and its contents; for `wast`, the PHP.
      *
      * @param list<string> $args the command line without the input path and
      *                           output option, e.g. ['compile', '--class',

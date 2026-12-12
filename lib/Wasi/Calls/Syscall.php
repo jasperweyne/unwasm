@@ -32,6 +32,12 @@ final class Syscall
     public function __construct(
         public readonly string $name,
         public readonly string $type,
+        /**
+         * Whether a trap in it is an out of bounds access of its own, EFAULT:
+         * not for one that lets other threads run (sched_yield), whose traps
+         * are theirs.
+         */
+        public readonly bool $faults = true,
     ) {
     }
 }

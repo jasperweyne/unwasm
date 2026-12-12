@@ -33,7 +33,7 @@ use crate::Target;
 pub(crate) use const_expr::{
     const_expr, default_array, default_struct, fixed_array, i31, new_array, new_struct,
 };
-pub(crate) use emit::emit_class;
+pub(crate) use emit::{Classes, chunk_class, emit_class};
 pub(crate) use types::TypeKind;
 
 /// An import, in declaration order.
@@ -110,15 +110,6 @@ impl ModuleInfo<'_> {
     pub(crate) fn global_type(&self, idx: u32) -> ValType {
         self.types().global_at(idx).content_type
     }
-
-    pub(crate) fn call_expr(&self, func_idx: u32, args: &[String]) -> String {
-        let args = args.join(", ");
-        if self.is_imported_func(func_idx) {
-            format!("($this->fn{func_idx})({args})")
-        } else {
-            format!("$this->f{func_idx}({args})")
-        }
-    }
 }
 
 /// Whether calls to functions of a type use the split calling convention (i64s
@@ -163,12 +154,14 @@ const RUNTIME_CLASSES: &[&str] = &[
     "Gc\\Gc",
     "Gc\\GcArray",
     "Gc\\GcStruct",
+    "Math\\{T}\\Atomic",
     "Math\\{T}\\F32",
     "Math\\{T}\\F64",
     "Math\\{T}\\I32",
     "Math\\{T}\\I64",
     "Math\\V128",
     "TailCall",
+    "Threads\\Scheduler",
     "Types",
 ];
 

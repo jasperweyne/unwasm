@@ -25,6 +25,11 @@
         <testsuite name="wasi">
             <directory>tests/Wasi</directory>
         </testsuite>
+        <!-- the threads proposal: the tests/spec/threads submodule's scripts
+             and unwasm's own -->
+        <testsuite name="threads">
+            <directory>tests/Threads</directory>
+        </testsuite>
         <!-- other runtimes' scripts: the tests/wasmtime-testsuite and
              tests/wasmer-testsuite submodules -->
         <testsuite name="wasmtime">

@@ -107,10 +107,10 @@ abstract class WastTestCase extends TestCase
         $runner = static::runner();
         $runner->run($plan);
 
+        // a known deviation by line and command, also in a thread
         $runner->failures = array_values(array_filter($runner->failures, function (string $failure) use ($name): bool {
-            preg_match('/^line (\d+) \((\w+)\)/', $failure, $m);
-
-            return (static::KNOWN_DEVIATIONS[$name.':'.($m[1] ?? '')] ?? null) !== ($m[2] ?? null);
+            return 1 !== preg_match('/^(?:thread \S+: )*line (\d+) \((\w+)\)/', $failure, $m)
+                || (static::KNOWN_DEVIATIONS["$name:$m[1]"] ?? null) !== $m[2];
         }));
 
         $summary = sprintf('%d passed, %d failed, %d skipped', $runner->passed, count($runner->failures), count($runner->skipped));

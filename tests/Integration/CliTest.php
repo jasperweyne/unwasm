@@ -29,6 +29,7 @@ use Symfony\Component\Process\Process;
 use UnWasm\Compiler\NativeCompiler;
 use UnWasm\Compiler\PhpAppCompiler;
 use UnWasm\Compiler\PhpLibCompiler;
+use UnWasm\Console\OpcacheRestart;
 use UnWasm\Engine\Engine;
 use UnWasm\Tests\TestCompiler;
 use UnWasm\Tests\TestNode;
@@ -97,15 +98,15 @@ final class CliTest extends TestCase
         try {
             $process = $this->unwasm(['compile', '--workspace', $store, '--target', 'int32', self::FIXTURES.'/basics.wat']);
             self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-            $files = glob("$store/code/*.php") ?: [];
-            self::assertCount(1, $files);
+            $files = glob("$store/code/*/*.php") ?: [];
+            self::assertCount(2, $files, 'the class and its chunk');
             touch($files[0], 1);
 
             $process = $this->unwasm(['run', '--engine', 'php', '--workspace', $store, '--target', 'int32', '--dir', self::FIXTURES.'::/', self::FIXTURES.'/basics.wat']);
             self::assertSame(7, $process->getExitCode(), $process->getErrorOutput());
             clearstatcache();
             self::assertSame(1, filemtime($files[0]), 'loaded, not compiled again');
-            self::assertSame($files, glob("$store/code/*.php"));
+            self::assertSame($files, glob("$store/code/*/*.php"));
         } finally {
             (new Filesystem())->remove($store);
         }
@@ -150,28 +151,49 @@ final class CliTest extends TestCase
         self::assertSame("unwasm: --dispatch-depth takes a number, not 'deep'\n", $process->getErrorOutput());
     }
 
-    public function testCompileWritesTheClass(): void
+    public function testCompileWritesTheClassToADirectory(): void
     {
         $this->needsNativeCompiler();
-        $file = sys_get_temp_dir().'/unwasm-cli-test-'.bin2hex(random_bytes(4)).'.php';
+        $dir = sys_get_temp_dir().'/unwasm-cli-test-'.bin2hex(random_bytes(4));
         try {
-            $process = $this->unwasm(['compile', '-', '--class', 'Acme\\Program', '--target', 'int32', '-o', $file], (string) file_get_contents(self::FIXTURES.'/trap.wat'));
+            $process = $this->unwasm(['compile', '-', '--class', 'Acme\\Program', '--target', 'int32', '-o', $dir], (string) file_get_contents(self::FIXTURES.'/trap.wat'));
 
             self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
             self::assertSame('', $process->getOutput());
-            self::assertStringContainsString('namespace Acme;', (string) file_get_contents($file));
-            self::assertStringContainsString("public const TARGET = 'int32';", (string) file_get_contents($file));
+            self::assertSame(["$dir/Program.php", "$dir/ProgramChunk0.php"], glob("$dir/*.php"));
+            self::assertStringContainsString('namespace Acme;', (string) file_get_contents("$dir/Program.php"));
+            self::assertStringContainsString("public const TARGET = 'int32';", (string) file_get_contents("$dir/Program.php"));
+            self::assertStringContainsString('abstract class ProgramChunk0 extends Program', (string) file_get_contents("$dir/ProgramChunk0.php"));
         } finally {
-            @unlink($file);
+            (new Filesystem())->remove($dir);
         }
+    }
 
-        $process = $this->unwasm(['compile', '--class', 'Acme\\Program', self::FIXTURES.'/trap.wat']);
-        self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-        self::assertStringContainsString('namespace Acme;', $process->getOutput(), 'without -o: the standard output');
+    public function testRestartsWithOpcacheCachingInTheWorkspace(): void
+    {
+        if (!extension_loaded('Zend OPcache') || filter_var(ini_get('opcache.enable_cli'), \FILTER_VALIDATE_BOOL)) {
+            self::markTestSkipped('needs OPcache, off for the CLI');
+        }
+        $store = sys_get_temp_dir().'/unwasm-cli-test-'.bin2hex(random_bytes(4));
+        $args = ['run', '--engine', 'wasmtime', '--no-download', '--workspace', $store, self::FIXTURES.'/echo.wat', '-x'];
+        try {
+            $process = $this->unwasm($args, 'in', restart: false);
+            self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+            self::assertDirectoryDoesNotExist("$store/opcache", 'not restarted with UNWASM_NO_RESTART');
+
+            $process = $this->unwasm($args, 'in');
+            self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+            self::assertSame('in'.self::FIXTURES."/echo.wat\0-x\0", $process->getOutput(), 'the same streams and arguments');
+            self::assertDirectoryExists("$store/opcache");
+            $cached = iterator_to_array(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("$store/opcache", \FilesystemIterator::SKIP_DOTS)));
+            self::assertNotEmpty($cached, 'OPcache keeps what it optimized in the workspace');
+        } finally {
+            (new Filesystem())->remove($store);
+        }
     }
 
     /** @param list<string> $args */
-    private function unwasm(array $args, string $stdin = ''): Process
+    private function unwasm(array $args, string $stdin = '', bool $restart = true): Process
     {
         if (!function_exists('proc_open')) {
             self::markTestSkipped('processes cannot be started');
@@ -180,6 +202,7 @@ final class CliTest extends TestCase
         $env = [
             'UNWASM_WASMTIME' => in_array('run', $args, true) && !in_array('node', $args, true) ? TestWasmtime::get()->path : false,
             'UNWASM_NODE' => in_array('node', $args, true) ? TestNode::get()->path : false,
+            OpcacheRestart::ENV => $restart ? false : '1',
         ];
         $process = new Process([$php, dirname(__DIR__, 2).'/bin/unwasm', ...$args], env: $env, input: $stdin);
         $process->run();

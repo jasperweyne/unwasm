@@ -45,24 +45,25 @@ final class RunCommand extends ConsoleCommand
         $this
             ->setDescription('Run a WASI command module, by default in the first engine available')
             ->setHelp(<<<'TXT'
-                Runs a WASI command module with the standard streams of this process and
-                exits with its exit status. Options end at the module: what follows it is
-                the module's own command line.
+                Runs a WASI command module with the standard streams of this process and exits
+                with its exit status. Options end at the module: what follows it is the module's
+                own command line.
 
                 --engine takes an engine, or a list of them (comma-separated) in order of
                 preference, of which the module runs in the first available; auto is
                 node,wasmtime,php:
 
-                - node runs it in Node.js (22 or newer, where it is installed), in the
-                  binary format only (a list goes on to the next engine for the text
-                  format). Its WASI is no sandbox: for modules that are not trusted,
-                  take --engine=wasmtime,php.
-                - wasmtime runs it in Wasmtime, when it is installed or can be
-                  downloaded.
-                - php compiles it to PHP, with the options marked [php] (those of the
-                  compile command), into the workspace (code/): a
-                  module compiled before (on an earlier run, or by compile with the same
-                  compile options and workspace) is loaded from there.
+                - node runs it in Node.js (22 or newer, where it is installed), in the binary
+                  format only (a list goes on to the next engine for the text format). Its WASI
+                  is no sandbox: for modules that are not trusted, take --engine=wasmtime,php.
+                - wasmtime runs it in Wasmtime, when it is installed or can be downloaded.
+                  Neither it nor node runs a module that spawns threads (wasi-threads): a list
+                  goes on to the next engine for it.
+                - php compiles it to PHP, with the options marked [php] (those of the compile
+                  command), into the workspace (code/): a module compiled before (on an earlier
+                  run, or by compile with the same compile options and workspace) is loaded from
+                  there. Note that when running a module with this engine, compilation is also
+                  done from PHP. If you want faster compilation, use the compile command first.
                 TXT)
             ->addArgument('module', InputArgument::REQUIRED, 'the module (.wasm or .wat)')
             ->addArgument('args', InputArgument::IS_ARRAY, "the module's arguments")
@@ -76,6 +77,9 @@ final class RunCommand extends ConsoleCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
+        if (null !== $status = OpcacheRestart::run(WorkspaceInput::read($input))) {
+            return $status;
+        }
         $module = $input->getArgument('module');
         $engine = $input->getOption('engine');
         assert(is_string($module) && is_string($engine));

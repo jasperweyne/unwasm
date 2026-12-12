@@ -46,17 +46,49 @@ final class Memory
     /** The maximum number of pages of a 32-bit memory. */
     private const MAX_PAGES = 65536;
 
+    /**
+     * Each byte value as a one-byte string: what generated code writes, through
+     * a local copy, instead of calling chr() (an internal call). Filled by the
+     * first memory, as code only writes bytes to one.
+     *
+     * @var list<string>
+     */
+    public static array $chr = [];
+
+    /**
+     * The byte value of each one-byte string, the inverse of $chr: what
+     * generated code reads instead of calling ord(). Its keys "0" to "9" are
+     * ints, which a lookup by string finds too.
+     *
+     * @var array<int|string, int>
+     */
+    public static array $ord = [];
+
     public string $bytes;
 
     /**
-     * @param bool $is64 a 64-bit memory (memory64): addresses and sizes are i64
+     * @param bool $is64   a 64-bit memory (memory64): addresses and sizes are i64
+     * @param bool $shared shared between threads (the threads proposal), which
+     *                     needs a maximum; only shared memories can be waited
+     *                     on
      */
-    public function __construct(int $minimum, public readonly ?int $maximum = null, public readonly bool $is64 = false)
-    {
+    public function __construct(
+        int $minimum,
+        public readonly ?int $maximum = null,
+        public readonly bool $is64 = false,
+        public readonly bool $shared = false,
+    ) {
+        if ($shared && null === $maximum) {
+            throw new \InvalidArgumentException('a shared memory needs a maximum');
+        }
         if (!self::canAllocate($minimum * self::PAGE_SIZE)) {
             throw new LinkException(sprintf('Allocating %d memory pages would exceed memory_limit', $minimum));
         }
         $this->bytes = str_repeat("\0", $minimum * self::PAGE_SIZE);
+        if ([] === self::$chr) {
+            self::$chr = array_map(chr(...), range(0, 255));
+            self::$ord = array_flip(self::$chr);
+        }
     }
 
     /** Current size in pages. */

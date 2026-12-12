@@ -140,10 +140,11 @@ final class Linker
                 return $value instanceof FuncRef && Types::sub($value->type, $type);
             case 'memory':
                 assert(is_array($type));
-                [$min, $max, $is64] = $type;
+                [$min, $max, $is64, $shared] = $type;
 
                 return $value instanceof Memory
                     && $value->is64 === $is64
+                    && $value->shared === $shared
                     && $value->size() >= $min
                     && (null === $max || (null !== $value->maximum && $value->maximum <= $max));
             case 'table':

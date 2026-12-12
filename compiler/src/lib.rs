@@ -65,39 +65,62 @@ pub use options::{Options, Precision, Target};
 /// `CompiledModule::MAX_CODE_VERSION` with it).
 pub const CODE_VERSION: u32 = 1;
 
-/// Compiles a module (binary `.wasm` or text `.wat`) to a PHP file declaring
-/// the class `fqcn`.
+/// A generated file: its path, relative to where the output goes, and its
+/// contents.
+#[derive(Debug)]
+pub struct OutputFile {
+    /// `{Class}.php`, or `{Class}Chunk{k}.php` for a chunk.
+    pub path: String,
+    /// The PHP source.
+    pub contents: String,
+}
+
+/// Compiles a module (binary `.wasm` or text `.wat`) to the PHP files declaring
+/// the class `fqcn`, in `{Class}.php`, and its chunk classes `{fqcn}Chunk{k}`,
+/// each in `{Class}Chunk{k}.php` (the PSR-4 layout): the class loads a chunk
+/// when one of its functions is first called.
 ///
 /// # Errors
 ///
 /// Returns an error when the class name is not a valid PHP class name, the
 /// input is malformed or invalid, or it uses a feature the compiler does not
 /// support yet.
-pub fn compile(input: &[u8], fqcn: &str, options: &Options) -> Result<String, Error> {
+pub fn compile(input: &[u8], fqcn: &str, options: &Options) -> Result<Vec<OutputFile>, Error> {
     let (namespace, name) = split_class_name(fqcn)?;
     // `wat::parse_bytes` passes binary modules through unchanged.
     let binary = wat::parse_bytes(input).map_err(|e| Error::Malformed(e.to_string()))?;
-    let class = compile_class(&binary, name, options)?;
+    let classes = compile_class(&binary, name, options)?;
 
-    let mut out = String::from(php::FILE_HEADER);
-    if !namespace.is_empty() {
-        out.push_str("namespace ");
-        out.push_str(namespace);
-        out.push_str(";\n\n");
-    }
-    out.push_str(&module::use_statements(options.target));
-    out.push('\n');
-    out.push_str(&class);
-    Ok(out)
+    let uses = module::use_statements(options.target);
+    let file = |path: String, class: &str| {
+        let mut contents = String::from(php::FILE_HEADER);
+        if !namespace.is_empty() {
+            contents.push_str("namespace ");
+            contents.push_str(namespace);
+            contents.push_str(";\n\n");
+        }
+        contents.push_str(&uses);
+        contents.push('\n');
+        contents.push_str(class);
+        OutputFile { path, contents }
+    };
+    let chunks = (0..)
+        .zip(&classes.chunks)
+        .map(|(k, chunk)| file(format!("{}.php", module::chunk_class(name, k)), chunk));
+    Ok(
+        std::iter::once(file(format!("{name}.php"), &classes.module))
+            .chain(chunks)
+            .collect(),
+    )
 }
 
 /// Validates a binary module against WebAssembly 3.0 (which includes 1.0 and
-/// 2.0) and emits its class declaration.
+/// 2.0) and emits its classes.
 pub(crate) fn compile_class(
     binary: &[u8],
     class_name: &str,
     options: &Options,
-) -> Result<String, Error> {
+) -> Result<module::Classes, Error> {
     let info = module::ModuleInfo::parse(binary)?;
     module::emit_class(&info, class_name, options)
 }

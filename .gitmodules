@@ -15,3 +15,7 @@
 	path = tests/wasmer-testsuite
 	url = https://github.com/wasmerio/wasmer
 	shallow = true
+[submodule "tests/spec/threads"]
+	path = tests/spec/threads
+	url = https://github.com/WebAssembly/threads
+	shallow = true

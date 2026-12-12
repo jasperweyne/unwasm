@@ -90,6 +90,9 @@ abstract class CompiledModule implements Instance
     /** @var array<int, FuncRef> function index => reference */
     protected array $refs = [];
 
+    /** @var array<string, true> the chunk class prefixes loadChunks() serves */
+    private static array $chunkPrefixes = [];
+
     /** @param list<FuncRef|Memory|Table|GlobalVar|Tag> $imports */
     abstract public function __construct(array $imports);
 
@@ -218,6 +221,32 @@ abstract class CompiledModule implements Instance
     protected static function tailTarget(FuncRef $ref, bool $split): \Closure
     {
         return null !== $ref->tail && $ref->split === $split ? $ref->tail : $ref->abi($split);
+    }
+
+    /**
+     * Loads the chunk classes of a module compiled to a directory (`{Class}ChunkN`,
+     * from `{Class}ChunkN.php` next to the class) when a function in one is
+     * first called, with an autoloader registered once per module class.
+     *
+     * @param string $prefix the chunk classes' names without the number
+     * @param string $path   their files' paths without the number and `.php`
+     */
+    final protected static function loadChunks(string $prefix, string $path): void
+    {
+        if (isset(self::$chunkPrefixes[$prefix])) {
+            return;
+        }
+        self::$chunkPrefixes[$prefix] = true;
+        spl_autoload_register(static function (string $class) use ($prefix, $path): void {
+            if (!str_starts_with($class, $prefix)) {
+                return;
+            }
+            // only chunk numbers: class_exists() passes any string
+            $chunk = substr($class, strlen($prefix));
+            if (1 === preg_match('/^\d+$/D', $chunk)) {
+                require $path.$chunk.'.php';
+            }
+        });
     }
 
     /** Copies a data segment into memory (bounds already checked). */

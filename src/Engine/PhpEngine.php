@@ -34,16 +34,19 @@ use UnWasm\Runtime\Exception\WasmException;
 use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\Platform;
 use UnWasm\Wasi\Wasi;
+use UnWasm\Wasi\WasiThreads;
 use UnWasm\Workspace;
 
 /**
  * Runs modules compiled to PHP. A module is loaded as a PHP class, from the
- * workspace when it was compiled before, else compiled now (JIT) and kept there.
- * run() and instantiate() give it the runtime's WASI; link() instantiates it
- * with the imports of a Linker, PHP functions included.
+ * workspace when it was compiled before, else compiled now (JIT) and kept there,
+ * with its functions in chunk classes of a file each, which load when one of
+ * their functions is first called, so a large module loads only what runs (in
+ * a workspace with a directory; without, every chunk loads with the class).
+ * run() and instantiate() give it the runtime's WASI, and wasi-threads when it
+ * imports `thread-spawn` (see {@see WasiThreads}); link() instantiates it with
+ * the imports of a Linker, PHP functions included.
  *
- * TODO: partial JIT: compile groups of functions into classes of their own on
- * first call, so a large module loads only what runs.
  * TODO: find out why OPcache's JIT gains nothing on the self-hosted compiler,
  * and why with opcache.jit=tracing its int64 build without precision flags
  * fails the bootstrap test (strlen() given an int, on the bounds check of a $m0
@@ -86,6 +89,7 @@ final class PhpEngine implements Engine
         $linker->register(Wasi::MODULE, $wasi);
         $error = null;
         try {
+            WasiThreads::provide($linker, $class);
             $status = $wasi->start($linker->instantiate($class));
             if ($status < 0 || $status > 125) {
                 [$status, $error] = [1, sprintf('invalid exit status %u: WASI exit statuses are 0-125', $status)];
@@ -105,17 +109,19 @@ final class PhpEngine implements Engine
     }
 
     /**
-     * @param array<string, array{list<string>, list<string>}> $functions
-     * @param list<string>                                     $memories
+     * @param ?array<string, array{list<string>, list<string>}> $functions
+     * @param list<string>                                      $memories
      */
-    public function instantiate(string $wasm, Command $command = new Command(), array $functions = [], array $memories = ['memory']): PhpModuleInstance
+    public function instantiate(string $wasm, Command $command = new Command(), ?array $functions = null, array $memories = ['memory']): PhpModuleInstance
     {
         if (Module::isCommand($wasm)) {
             throw new \InvalidArgumentException('the module is a command (it exports _start): run it with run(), as it takes no calls');
         }
         $linker = new Linker();
         $linker->register(Wasi::MODULE, new Wasi($command->args, $command->env, $command->preopens, $command->stdinStream(), $command->stdout, $command->stderr));
-        $instance = $this->link($wasm, $linker);
+        $class = $this->load($wasm);
+        WasiThreads::provide($linker, $class);
+        $instance = $linker->instantiate($class);
         // a reactor's initialisation, as Wasmtime and Node.js run it
         if (null !== $instance->export('_initialize')) {
             $instance->invoke('_initialize');
@@ -139,10 +145,9 @@ final class PhpEngine implements Engine
      */
     public function load(string $wasm): string
     {
-        $compiler = $this->compiler();
-        $key = hash('xxh128', $compiler->id()."\0".implode("\0", $this->options->toArgs())."\0".$wasm);
+        $name = 'M'.hash('xxh128', $this->compiler()->id()."\0".implode("\0", $this->options->toArgs())."\0".$wasm);
         /** @var class-string<CompiledModule> $class */
-        $class = 'UnWasm\\Compiled\\M'.$key;
+        $class = 'UnWasm\\Compiled\\'.$name;
         if (class_exists($class, false)) {
             return $class;
         }
@@ -155,18 +160,20 @@ final class PhpEngine implements Engine
         }
 
         if (!Platform::host()->opcache) {
-            $this->logger->notice('unwasm: OPcache is disabled for the {sapi} SAPI; compiled modules run 30-40% faster with it (for the CLI: opcache.enable_cli=1)', [
+            $this->logger->notice('unwasm: OPcache is disabled for the {sapi} SAPI; compiled modules run several times faster with it (for the CLI: opcache.enable_cli=1, which bin/unwasm turns on itself)', [
                 'sapi' => PHP_SAPI,
             ]);
         }
         $start = microtime(true);
-        $code = $this->compile($wasm, $class);
+        $files = $this->compile($wasm, $class);
+        $code = $files["$name.php"];
+        unset($files["$name.php"]);
         $this->logger->info('unwasm: compiled {class} ({bytes} bytes of wasm) in {seconds}s', [
             'class' => $class,
             'bytes' => strlen($wasm),
             'seconds' => round(microtime(true) - $start, 3),
         ]);
-        $this->workspace->storeClass($class, $code);
+        $this->workspace->storeClass($class, $code, $files);
         if (!$this->workspace->loadClass($class)) {
             throw new \RuntimeException("the workspace did not keep $class");
         }
@@ -176,15 +183,31 @@ final class PhpEngine implements Engine
     }
 
     /**
-     * The PHP code of a module (binary or text format) as $class, compiled with
-     * this engine's compiler and options; load() keeps it.
+     * The PHP files of a module (binary or text format) as $class, compiled
+     * with this engine's compiler and options: `{Class}.php` first, then its
+     * functions in chunk classes of a file each, `{Class}Chunk{k}.php`, which
+     * the class loads when one of their functions is first called.
+     *
+     * @return array<string, string> path => contents
      *
      * @throws \UnWasm\Compiler\CompileException when the module does not
      *                                           compile
      */
-    public function compile(string $wasm, string $class): string
+    public function compile(string $wasm, string $class): array
     {
-        return $this->compiler()->run(['compile', '--class', $class, ...$this->options->toArgs()], $wasm);
+        // the compiler gives each file as its path, a NUL, its length in
+        // bytes, a NUL and its contents
+        $output = $this->compiler()->run(['compile', '--class', $class, ...$this->options->toArgs()], $wasm);
+        $files = [];
+        for ($at = 0; $at < strlen($output);) {
+            $pathEnd = (int) strpos($output, "\0", $at);
+            $lengthEnd = (int) strpos($output, "\0", $pathEnd + 1);
+            $length = (int) substr($output, $pathEnd + 1, $lengthEnd - $pathEnd - 1);
+            $files[substr($output, $at, $pathEnd - $at)] = substr($output, $lengthEnd + 1, $length);
+            $at = $lengthEnd + 1 + $length;
+        }
+
+        return $files;
     }
 
     private function compiler(): Compiler

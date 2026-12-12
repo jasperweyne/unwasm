@@ -26,7 +26,8 @@ use UnWasm\Engine\Node\NodeModuleInstance;
 /**
  * Runs command modules in a Node.js process, through the driver script next to
  * Node (driver.mjs), which ends the run as Engine says. A module in the text
- * format is a CompileException.
+ * format is a CompileException, as is one that spawns threads (wasi-threads),
+ * which Node.js's WASI does not run.
  */
 final class NodeEngine implements Engine
 {
@@ -37,6 +38,7 @@ final class NodeEngine implements Engine
 
     public function run(string $wasm, Command $command = new Command()): int
     {
+        Module::refuseThreads($wasm, 'Node.js');
         $config = json_encode([
             'args' => $command->args,
             'env' => (object) $command->env,
@@ -48,15 +50,17 @@ final class NodeEngine implements Engine
     }
 
     /**
-     * @param array<string, array{list<string>, list<string>}> $functions
-     * @param list<string>                                     $memories
+     * @param ?array<string, array{list<string>, list<string>}> $functions
+     * @param list<string>                                      $memories
      */
-    public function instantiate(string $wasm, Command $command = new Command(), array $functions = [], array $memories = ['memory']): NodeModuleInstance
+    public function instantiate(string $wasm, Command $command = new Command(), ?array $functions = null, array $memories = ['memory']): NodeModuleInstance
     {
         if (Module::isCommand($wasm)) {
             throw new \InvalidArgumentException('the module is a command (it exports _start): run it with run(), as it takes no calls');
         }
 
-        return new NodeModuleInstance($this->node, $wasm, $functions, $memories, $command);
+        Module::refuseThreads($wasm, 'Node.js');
+
+        return new NodeModuleInstance($this->node, $wasm, $functions ?? Module::functions($wasm), $memories, $command);
     }
 }

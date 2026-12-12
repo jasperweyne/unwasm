@@ -43,6 +43,21 @@ final class MemoryTest extends TestCase
         self::assertSame('abcd', $memory->load(65532, 4));
     }
 
+    public function testASharedMemoryNeedsAMaximum(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new Memory(1, shared: true);
+    }
+
+    public function testTheByteTablesAreChrAndOrd(): void
+    {
+        new Memory(0);
+        foreach (range(0, 255) as $byte) {
+            self::assertSame(chr($byte), Memory::$chr[$byte]);
+            self::assertSame($byte, Memory::$ord[chr($byte)]);
+        }
+    }
+
     /** @param \Closure(Memory): mixed $access */
     #[DataProvider('outOfBounds')]
     public function testTrapsOutOfBounds(\Closure $access): void

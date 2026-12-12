@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-//! Emitting the PHP class for a module: one `final` class extending the
-//! runtime's `CompiledModule`, so the runtime links it without parsing wasm
-//! again.
+//! Emitting the PHP classes for a module: a class extending the runtime's
+//! `CompiledModule`, so the runtime links it without parsing wasm again, and
+//! the chunk classes holding its function bodies.
 //!
 //! - Constants: `CODE_VERSION`, `TARGET`, `TYPES`, `IMPORTS` and `EXPORTS`.
 //! - Properties: imported functions as closures (`$fn{i}`); memories, tables,
@@ -25,23 +25,59 @@
 //!   shared with every module importing them.
 //! - The constructor binds the imports and creates the rest; `funcRef()`
 //!   creates function references on first use.
-//! - Defined functions are private methods `f{i}`, named in a comment.
+//! - Defined functions are public static methods `f{i}` of the chunk classes
+//!   `{Class}Chunk{k}`, named in a comment, which take the instance as `$self`.
+//!   A chunk extends the module class, so its methods reach the protected state.
+//!   Consecutive functions share a chunk up to [`CHUNK_BYTES`] of code, a file
+//!   of its own, loaded when one of its functions is first called.
 
 use std::collections::HashSet;
 
-use wasmparser::{ConstExpr, ExternalKind, Operator, TypeRef, ValType};
+use wasmparser::{ConstExpr, ExternalKind, MemoryType, Operator, TypeRef, ValType};
 
 use super::{Data, ElemItem, Element, Mode, ModuleInfo, callable, const_expr, split_abi};
 use crate::php::{self, Out};
 use crate::{CODE_VERSION, Error, Options, Target, func};
 
+/// The bytes of function bodies (in the binary) after which a chunk is full: a
+/// chunk of generated code is some ten times larger.
+const CHUNK_BYTES: u64 = 32 * 1024;
+
+/// The classes of a module: the module class and its chunk classes.
+pub(crate) struct Classes {
+    pub(crate) module: String,
+    pub(crate) chunks: Vec<String>,
+}
+
+/// The name of a chunk class, in the module class's namespace.
+pub(crate) fn chunk_class(class_name: &str, chunk: u32) -> String {
+    format!("{class_name}Chunk{chunk}")
+}
+
 pub(crate) fn emit_class(
     m: &ModuleInfo<'_>,
     class_name: &str,
     options: &Options,
+) -> Result<Classes, Error> {
+    let chunks = chunk_of(m);
+    let facts = body_facts(m)?;
+    Ok(Classes {
+        module: emit_module_class(m, class_name, &chunks, &facts, options)?,
+        chunks: emit_chunk_classes(m, class_name, &chunks, &facts.tail, options)?,
+    })
+}
+
+/// The module class: its constants, its state, and the entry points to its
+/// functions.
+fn emit_module_class(
+    m: &ModuleInfo<'_>,
+    class_name: &str,
+    chunks: &[u32],
+    facts: &BodyFacts,
+    options: &Options,
 ) -> Result<String, Error> {
     let mut out = Out::new(options.indent);
-    out.line(format!("final class {class_name} extends CompiledModule"));
+    out.line(format!("class {class_name} extends CompiledModule"));
     out.line("{");
     out.indent();
 
@@ -54,22 +90,79 @@ pub(crate) fn emit_class(
     emit_imports_const(m, &mut out, options.target);
     emit_exports_const(m, &mut out);
     out.line("");
-    let facts = body_facts(m)?;
-    emit_properties(m, &mut out, &facts);
+    emit_properties(m, &mut out, facts);
     out.line("");
-    emit_constructor(m, &mut out, options)?;
-    emit_func_ref(m, &mut out, options.target, &facts.tail);
-    emit_start(m, &mut out);
-
-    let recursive = super::recursion::recursive_functions(m)?;
-    for ((func_idx, body), checked) in (m.num_imported_funcs..).zip(&m.bodies).zip(recursive) {
-        out.line("");
-        func::emit_function(m, func_idx, body, options, (checked, &facts.tail), &mut out)?;
-    }
+    emit_constructor(m, &mut out, class_name, options)?;
+    let callee = |f: u32| chunk_class(class_name, chunks[(f - m.num_imported_funcs) as usize]);
+    emit_func_ref(m, &mut out, options.target, &facts.tail, &callee);
+    emit_start(m, &mut out, &callee);
 
     out.outdent();
     out.line("}");
     Ok(out.into_string())
+}
+
+/// The chunk classes: each defined function as static methods of its chunk.
+fn emit_chunk_classes(
+    m: &ModuleInfo<'_>,
+    class_name: &str,
+    chunks: &[u32],
+    tail_funcs: &[bool],
+    options: &Options,
+) -> Result<Vec<String>, Error> {
+    let recursive = super::recursion::recursive_functions(m)?;
+    let mut classes: Vec<Out> = vec![];
+    let funcs = (m.num_imported_funcs..).zip(&m.bodies).zip(recursive);
+    for (((func_idx, body), checked), &chunk) in funcs.zip(chunks) {
+        // chunks are numbered in order
+        if chunk as usize == classes.len() {
+            let mut out = Out::new(options.indent);
+            out.line(format!(
+                "abstract class {} extends {class_name}",
+                chunk_class(class_name, chunk)
+            ));
+            out.line("{");
+            out.indent();
+            classes.push(out);
+        } else {
+            classes[chunk as usize].line("");
+        }
+        let ctx = func::Context {
+            checked,
+            tail_funcs,
+            class_name,
+            chunks,
+        };
+        let out = &mut classes[chunk as usize];
+        func::emit_function(m, func_idx, body, options, &ctx, out)?;
+    }
+    Ok(classes
+        .into_iter()
+        .map(|mut out| {
+            out.outdent();
+            out.line("}");
+            // the methods are static, with the instance as a parameter (string
+            // literals escape `$`)
+            out.into_string().replace("$this", "$self")
+        })
+        .collect())
+}
+
+/// The chunk of each defined function: consecutive functions share one until
+/// their bodies reach [`CHUNK_BYTES`].
+fn chunk_of(m: &ModuleInfo<'_>) -> Vec<u32> {
+    let (mut chunk, mut bytes) = (0, 0);
+    m.bodies
+        .iter()
+        .map(|body| {
+            if bytes >= CHUNK_BYTES {
+                (chunk, bytes) = (chunk + 1, 0);
+            }
+            let range = body.range();
+            bytes += range.end - range.start;
+            chunk
+        })
+        .collect()
 }
 
 /// What the function bodies use, found in one pass over them.
@@ -129,12 +222,15 @@ fn body_facts(m: &ModuleInfo<'_>) -> Result<BodyFacts, Error> {
     Ok(facts)
 }
 
-fn limits(min: u64, max: Option<u64>, is64: bool, target: Target) -> String {
+/// A memory type as the arguments of `new Memory()`, and the elements of its
+/// type in `IMPORTS`: `minimum, maximum, is64, shared`.
+fn memory_args(t: &MemoryType, target: Target) -> String {
     format!(
-        "[{}, {}, {}]",
-        limit_lit(min, target),
-        max_lit(max, target),
-        php::bool_lit(is64)
+        "{}, {}, {}, {}",
+        limit_lit(t.initial, target),
+        max_lit(t.maximum, target),
+        php::bool_lit(t.memory64),
+        php::bool_lit(t.shared)
     )
 }
 
@@ -190,7 +286,7 @@ fn emit_imports_const(m: &ModuleInfo<'_>, out: &mut Out, target: Target) {
     for import in &m.imports {
         let (kind, ty) = match import.ty {
             TypeRef::Func(idx) | TypeRef::FuncExact(idx) => ("func", m.key_lit(idx)),
-            TypeRef::Memory(t) => ("memory", limits(t.initial, t.maximum, t.memory64, target)),
+            TypeRef::Memory(t) => ("memory", format!("[{}]", memory_args(&t, target))),
             TypeRef::Table(t) => (
                 "table",
                 format!(
@@ -244,18 +340,18 @@ fn emit_exports_const(m: &ModuleInfo<'_>, out: &mut Out) {
 
 fn emit_properties(m: &ModuleInfo<'_>, out: &mut Out, facts: &BodyFacts) {
     for f in 0..m.num_imported_funcs {
-        out.line(format!("private \\Closure $fn{f};"));
+        out.line(format!("protected \\Closure $fn{f};"));
     }
     for i in 0..m.types().memory_count() {
         out.line(format!("protected Memory $mem{i};"));
-        out.line(format!("private string $m{i};"));
+        out.line(format!("protected string $m{i};"));
     }
     for i in 0..m.types().table_count() {
         out.line(format!("protected Table $tab{i};"));
     }
     for i in 0..m.types().global_count() {
         out.line(format!("protected GlobalVar $glob{i};"));
-        out.line(format!("private $g{i};"));
+        out.line(format!("protected $g{i};"));
     }
     for i in 0..m.types().tag_count() {
         out.line(format!("protected Tag $tag{i};"));
@@ -264,7 +360,7 @@ fn emit_properties(m: &ModuleInfo<'_>, out: &mut Out, facts: &BodyFacts) {
     // segments are dropped at instantiation), and the passive ones
     for (i, e) in (0u32..).zip(&m.elements) {
         if matches!(e.mode, Mode::Passive) || facts.elems.contains(&i) {
-            out.line(format!("private array $elem{i} = [];"));
+            out.line(format!("protected array $elem{i} = [];"));
         }
     }
     for (i, d) in (0u32..).zip(&m.data) {
@@ -272,17 +368,25 @@ fn emit_properties(m: &ModuleInfo<'_>, out: &mut Out, facts: &BodyFacts) {
         if passive || facts.data.contains(&i) {
             let bytes = if passive { d.bytes } else { b"" };
             out.line(format!(
-                "private string $data{i} = {};",
+                "protected string $data{i} = {};",
                 php::str_lit(bytes)
             ));
         }
     }
 }
 
-fn emit_constructor(m: &ModuleInfo<'_>, out: &mut Out, options: &Options) -> Result<(), Error> {
+fn emit_constructor(
+    m: &ModuleInfo<'_>,
+    out: &mut Out,
+    class_name: &str,
+    options: &Options,
+) -> Result<(), Error> {
     out.line("public function __construct(array $imports)");
     out.line("{");
     out.indent();
+    out.line(format!(
+        "self::loadChunks(self::class . 'Chunk', __DIR__ . '/{class_name}Chunk');"
+    ));
     emit_import_bindings(m, out, options.target);
     emit_definitions(m, out, options.target)?;
     emit_segments(m, out, options)?;
@@ -334,10 +438,8 @@ fn emit_definitions(m: &ModuleInfo<'_>, out: &mut Out, target: Target) -> Result
     for i in m.num_imported_memories..m.types().memory_count() {
         let t = m.types().memory_at(i);
         out.line(format!(
-            "$this->mem{i} = new Memory({}, {}, {});",
-            limit_lit(t.initial, target),
-            max_lit(t.maximum, target),
-            php::bool_lit(t.memory64)
+            "$this->mem{i} = new Memory({});",
+            memory_args(&t, target)
         ));
         out.line(format!("$this->m{i} = &$this->mem{i}->bytes;"));
     }
@@ -519,8 +621,15 @@ fn emit_data_write(out: &mut Out, start: &Offset, memory: u32, d: &Data<'_>) {
     }
 }
 
-/// `funcRef()`: lazily created references to the module's functions.
-fn emit_func_ref(m: &ModuleInfo<'_>, out: &mut Out, target: Target, tail_funcs: &[bool]) {
+/// `funcRef()`: lazily created references to the module's functions. `callee`
+/// is the chunk class of a defined function.
+fn emit_func_ref(
+    m: &ModuleInfo<'_>,
+    out: &mut Out,
+    target: Target,
+    tail_funcs: &[bool],
+    callee: &dyn Fn(u32) -> String,
+) {
     out.line("protected function funcRef(int $index): FuncRef");
     out.line("{");
     out.indent();
@@ -533,10 +642,16 @@ fn emit_func_ref(m: &ModuleInfo<'_>, out: &mut Out, target: Target, tail_funcs: 
         for f in defined {
             let ft = m.type_of_func(f);
             let split = split_abi(ft, target == Target::Int32);
+            let chunk = callee(f);
+            // a closure taking the parameters as they are: spreading them costs
+            // more
+            let (_, names, _) = func::signature_parts(ft, target == Target::Int32);
+            let (params, args) = (names.join(", "), func::this_first(&names).join(", "));
+            let closure = |method: &str| format!("fn ({params}) => {chunk}::{method}{f}({args})");
             // a function that makes tail calls also has its body, for callers'
             // trampolines
             let extra = if tail_funcs[(f - m.num_imported_funcs) as usize] {
-                format!(", {}, $this->t{f}(...)", php::bool_lit(split))
+                format!(", {}, {}", php::bool_lit(split), closure("t"))
             } else if split {
                 ", true".to_string()
             } else {
@@ -544,7 +659,8 @@ fn emit_func_ref(m: &ModuleInfo<'_>, out: &mut Out, target: Target, tail_funcs: 
             };
             let key = m.key_lit(m.types().core_function_at(f));
             out.line(format!(
-                "{f} => new FuncRef({key}, $this->f{f}(...){extra}),"
+                "{f} => new FuncRef({key}, {}{extra}),",
+                closure("f")
             ));
         }
         out.outdent();
@@ -555,12 +671,16 @@ fn emit_func_ref(m: &ModuleInfo<'_>, out: &mut Out, target: Target, tail_funcs: 
     out.line("");
 }
 
-fn emit_start(m: &ModuleInfo<'_>, out: &mut Out) {
+fn emit_start(m: &ModuleInfo<'_>, out: &mut Out, callee: &dyn Fn(u32) -> String) {
     out.line("protected function runStart(): void");
     out.line("{");
     if let Some(start) = m.start {
         out.indent();
-        out.line(m.call_expr(start, &[]) + ";");
+        if m.is_imported_func(start) {
+            out.line(format!("($this->fn{start})();"));
+        } else {
+            out.line(format!("{}::f{start}($this);", callee(start)));
+        }
         out.outdent();
     }
     out.line("}");

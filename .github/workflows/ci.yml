@@ -87,16 +87,16 @@ jobs:
         with:
           name: compiler-php
           path: |
-            var/selfhost/compiler-int64.php
-            var/selfhost/compiler-int32.php
-            var/selfhost/compiler-wasi-int64.php
-            var/selfhost/compiler-wasi-int32.php
+            var/selfhost/compiler-int64
+            var/selfhost/compiler-int32
+            var/selfhost/compiler-wasi-int64
+            var/selfhost/compiler-wasi-int32
             var/driver/pipe-driver.wasm
 
   # the Int32 target runs on 64-bit PHP too, but a 64-bit host can mask
   # overflow-to-float bugs
   php-32bit:
-    name: PHP 8.2 32-bit (unit tests, int32 spec, WASI, Wasmtime and Wasmer testsuites, self-hosted int32 compiler)
+    name: PHP 8.2 32-bit (unit tests, int32 spec, WASI, threads, Wasmtime and Wasmer testsuites, self-hosted int32 compiler)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -118,6 +118,6 @@ jobs:
       # here, the container then finds them in var/tests
       - run: vendor/bin/phpunit --testsuite spec --filter Int32
       - run: vendor/bin/phpunit --testsuite wasi --filter int32
-      - run: vendor/bin/phpunit --testsuite wasmtime,wasmer --filter Int32
+      - run: vendor/bin/phpunit --testsuite threads,wasmtime,wasmer --filter Int32
       - run: vendor/bin/phpunit --testsuite selfhost
       - run: composer test:32bit

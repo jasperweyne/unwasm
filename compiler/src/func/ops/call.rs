@@ -29,7 +29,7 @@
 
 use wasmparser::{FuncType, Operator};
 
-use crate::func::{Entry, FuncGen};
+use crate::func::{self, Entry, FuncGen};
 use crate::{module, php};
 
 impl FuncGen<'_, '_> {
@@ -39,7 +39,7 @@ impl FuncGen<'_, '_> {
             Operator::Call { function_index } => {
                 let ft = self.m.type_of_func(*function_index).clone();
                 let args = self.call_args(&ft, true);
-                let call = self.m.call_expr(*function_index, &args);
+                let call = self.call_expr(*function_index, &args);
                 self.call_result(&ft, &call);
             }
             Operator::CallIndirect {
@@ -69,7 +69,7 @@ impl FuncGen<'_, '_> {
             Operator::ReturnCall { function_index } => {
                 let ft = self.m.type_of_func(*function_index).clone();
                 // a direct call is made after the budget is charged back
-                let args = self.call_args(&ft, !self.checked);
+                let args = self.call_args(&ft, !self.ctx.checked);
                 let f = *function_index;
                 if self.m.is_imported_func(f) {
                     // the body when the provider makes tail calls (perhaps back
@@ -80,14 +80,15 @@ impl FuncGen<'_, '_> {
                         &format!("self::tailTarget($this->refs[{f}], {split})"),
                         &args,
                     );
-                } else if self.tail_funcs[(f - self.m.num_imported_funcs) as usize] {
+                } else if self.ctx.tail_funcs[(f - self.m.num_imported_funcs) as usize] {
                     self.tail_call(&format!("$this->funcRef({f})->tail"), &args);
                 } else if self.try_depth == 0 {
                     // bounded: the callee makes no tail calls
-                    let call = self.m.call_expr(f, &args);
+                    let call = self.call_expr(f, &args);
                     self.return_value(&ft, &call);
                 } else {
-                    self.tail_call(&format!("$this->f{f}(...)"), &args);
+                    let callee = format!("{}::f{f}(...)", self.chunk_class(f));
+                    self.tail_call(&callee, &func::this_first(&args));
                 }
             }
             Operator::ReturnCallIndirect {
@@ -131,6 +132,25 @@ impl FuncGen<'_, '_> {
     /// `true` when calls of type `ft` use the split calling convention.
     pub(in crate::func) fn split_lit(&self, ft: &FuncType) -> &'static str {
         php::bool_lit(module::split_abi(ft, self.int32))
+    }
+
+    /// A direct call: a closure call for an imported function, a static call for
+    /// a defined one.
+    fn call_expr(&self, f: u32, args: &[String]) -> String {
+        if self.m.is_imported_func(f) {
+            format!("($this->fn{f})({})", args.join(", "))
+        } else {
+            let args = func::this_first(args).join(", ");
+            format!("{}::f{f}({args})", self.chunk_class(f))
+        }
+    }
+
+    /// The chunk class of a defined function: `self` for this function's.
+    fn chunk_class(&self, f: u32) -> String {
+        match self.ctx.chunks[(f - self.m.num_imported_funcs) as usize] {
+            k if k == self.chunk => "self".to_string(),
+            k => module::chunk_class(self.ctx.class_name, k),
+        }
     }
 
     /// Ends the function with a tail call through the trampoline.

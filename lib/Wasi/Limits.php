@@ -31,12 +31,17 @@ final class Limits
      *                          preopens included)
      * @param ?int $fileSize    the size in bytes a guest may grow a file to
      *                          (EFBIG), null for no limit
+     * @param int  $threads     the threads a guest may have running besides
+     *                          the main one (wasi-threads, see
+     *                          {@see WasiThreads}): each is an instance of
+     *                          the module, and a Fiber
      */
     public function __construct(
         public readonly int $descriptors = 1024,
         public readonly ?int $fileSize = null,
+        public readonly int $threads = 128,
     ) {
-        if ($descriptors < 1 || (null !== $fileSize && $fileSize < 0)) {
+        if ($descriptors < 1 || (null !== $fileSize && $fileSize < 0) || $threads < 0) {
             throw new \InvalidArgumentException('limits must be positive');
         }
     }

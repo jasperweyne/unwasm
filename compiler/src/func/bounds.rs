@@ -21,6 +21,9 @@
 //! local, as of the local's `write`-th write. Memory never shrinks, so it holds
 //! until the local is written again. Where control flow joins, only facts that
 //! hold on every path are kept (see [`Bounds::join`]).
+//!
+//! Each fact carries the token of the check that established it, which can
+//! keep the unsigned address it computes for the accesses the fact covers.
 
 /// One bounds check that holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +32,7 @@ pub(super) struct Bound {
     local: u32,
     end: u64,
     write: u32,
+    token: usize,
 }
 
 /// The bounds checks that hold at the current point of a function.
@@ -48,25 +52,34 @@ impl Bounds {
     }
 
     /// Whether `end` bytes past the address in `local` are known to be in
-    /// bounds of memory `mem`. If not, they are from here on (after the check
-    /// the caller emits); a new fact is recorded only when `record`.
-    pub(super) fn holds(&mut self, mem: usize, local: u32, end: u64, record: bool) -> bool {
+    /// bounds of memory `mem`: the token of the check that made it so. If not,
+    /// they are from here on (after the check `token` the caller emits); a new
+    /// fact is recorded only when `record`.
+    pub(super) fn holds(
+        &mut self,
+        mem: usize,
+        local: u32,
+        end: u64,
+        record: bool,
+        token: usize,
+    ) -> Option<usize> {
         match self
             .facts
             .iter_mut()
             .find(|b| b.mem == mem && b.local == local)
         {
-            Some(b) if b.end >= end => return true,
+            Some(b) if b.end >= end => return Some(b.token),
             Some(b) => b.end = end,
             None if record => self.facts.push(Bound {
                 mem,
                 local,
                 end,
                 write: self.local_writes[local as usize],
+                token,
             }),
             None => {}
         }
-        false
+        None
     }
 
     /// Forgets the facts about a local that is written.
@@ -114,25 +127,31 @@ mod tests {
     #[test]
     fn facts_last_until_the_local_is_written() {
         let mut b = Bounds::new(2);
-        assert!(!b.holds(0, 1, 8, true));
-        assert!(b.holds(0, 1, 4, true));
-        assert!(!b.holds(1, 1, 4, true), "another memory");
+        assert_eq!(b.holds(0, 1, 8, true, 7), None);
+        assert_eq!(b.holds(0, 1, 4, true, 8), Some(7));
+        assert_eq!(b.holds(0, 1, 12, true, 9), None);
+        assert_eq!(b.holds(0, 1, 12, true, 9), Some(7), "extended");
+        assert_eq!(b.holds(1, 1, 4, true, 0), None, "another memory");
         b.local_written(1);
-        assert!(!b.holds(0, 1, 4, true));
+        assert_eq!(b.holds(0, 1, 4, false, 0), None);
     }
 
     #[test]
     fn joins_keep_what_holds_on_both_paths() {
         let mut b = Bounds::new(2);
-        b.holds(0, 0, 16, true);
-        b.holds(0, 1, 16, true);
+        b.holds(0, 0, 16, true, 1);
+        b.holds(0, 1, 16, true, 2);
         let start = b.snapshot();
         b.local_written(1);
-        b.holds(0, 1, 32, true);
-        b.holds(0, 0, 32, true);
+        b.holds(0, 1, 32, true, 3);
+        b.holds(0, 0, 32, true, 4);
         b.join(&start);
-        assert!(b.holds(0, 0, 16, true), "the smaller end holds");
-        assert!(!b.holds(0, 0, 17, false));
-        assert!(!b.holds(0, 1, 1, false), "written since the start");
+        assert_eq!(
+            b.holds(0, 0, 16, true, 5),
+            Some(1),
+            "the smaller end, from the start"
+        );
+        assert_eq!(b.holds(0, 0, 17, false, 5), None);
+        assert_eq!(b.holds(0, 1, 1, false, 5), None, "written since the start");
     }
 }

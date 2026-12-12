@@ -28,6 +28,8 @@ use UnWasm\Runtime\Extern\FuncRef;
 use UnWasm\Runtime\Extern\GlobalVar;
 use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\SplitAbi;
+use UnWasm\Runtime\Threads\Scheduler;
+use UnWasm\Runtime\Threads\Thread;
 use UnWasm\Wasi\Wasi;
 
 /**
@@ -39,6 +41,13 @@ use UnWasm\Wasi\Wasi;
  * environment or preopens, its standard streams in memory. Other host functions
  * come from host(). With $registerNamed, a named module instance is registered
  * under its name as well, as Wasmtime's script runner does.
+ *
+ * A `thread` command (the threads proposal) runs its commands in a thread of
+ * the {@see Scheduler}, on a Runner of its own: its own registrations,
+ * "spectest" and Wasi (no host() functions), and of the instances only the one
+ * it shares. `wait`
+ * joins it and adds its results, the failures marked with its name; threads
+ * not waited for are joined when the script ends.
  */
 final class Runner
 {
@@ -51,6 +60,9 @@ final class Runner
     private array $definitions = [];
 
     private ?CompiledModule $current = null;
+
+    /** @var array<string, array{Thread, self}> the threads not waited for, by name */
+    private array $threads = [];
 
     public int $passed = 0;
 
@@ -92,6 +104,14 @@ final class Runner
                 $this->fail($command, sprintf('unexpected %s: %s', $e::class, $e->getMessage()));
             }
         }
+        // (a join that fails ends every thread)
+        while (null !== ($name = array_key_first($this->threads))) {
+            try {
+                $this->join($name);
+            } catch (\Throwable $e) {
+                $this->failures[] = sprintf('thread %s: unexpected %s: %s', $name, $e::class, $e->getMessage());
+            }
+        }
     }
 
     /** @param array<mixed> $c a plan command */
@@ -107,7 +127,7 @@ final class Runner
                 }
                 $class = $this->define($c);
                 $this->current = $this->linker->instantiate($class);
-                $this->name($c['name']);
+                $this->name($c['name'], $this->current);
                 $this->pass();
                 break;
 
@@ -125,7 +145,7 @@ final class Runner
                 $definition = null === $c['module'] ? '' : Field::string($c['module']);
                 $class = $this->definitions[$definition] ?? throw new \RuntimeException("no module definition named $definition");
                 $this->current = $this->linker->instantiate($class);
-                $this->name($c['name']);
+                $this->name($c['name'], $this->current);
                 $this->pass();
                 break;
 
@@ -135,6 +155,20 @@ final class Runner
 
             case 'action':
                 $this->perform(Field::list($c['action']));
+                break;
+
+            case 'thread':
+                $child = new self($this->registerNamed);
+                if (null !== $c['shared']) {
+                    $child->name($c['shared'], $this->instance($c['shared']));
+                }
+                $commands = Field::list($c['commands']);
+                $thread = Scheduler::spawn(static fn () => $child->run($commands));
+                $this->threads[Field::string($c['name'])] = [$thread, $child];
+                break;
+
+            case 'wait':
+                $this->join(Field::string($c['thread']));
                 break;
 
             case 'assert_return':
@@ -246,6 +280,40 @@ final class Runner
     }
 
     /**
+     * Waits for a thread to finish and adds its results.
+     *
+     * @throws Trap when every thread waits without a timeout: the threads end
+     */
+    private function join(string $name): void
+    {
+        [$thread, $child] = $this->threads[$name] ?? throw new \RuntimeException("no thread named $name");
+        try {
+            Scheduler::join($thread);
+        } catch (\Throwable $e) {
+            // every thread has ended: what they did is all there is
+            foreach ($this->threads as $other => [, $runner]) {
+                $this->merge($other, $runner);
+            }
+            $this->threads = [];
+
+            throw $e;
+        }
+        unset($this->threads[$name]);
+        $this->merge($name, $child);
+    }
+
+    private function merge(string $name, self $child): void
+    {
+        $this->passed += $child->passed;
+        foreach ($child->failures as $failure) {
+            $this->failures[] = "thread $name: $failure";
+        }
+        foreach ($child->skipped as $skipped) {
+            $this->skipped[] = "thread $name: $skipped";
+        }
+    }
+
+    /**
      * Records the class of a compiled module under its name and as the last
      * definition.
      *
@@ -264,15 +332,15 @@ final class Runner
         return $class;
     }
 
-    /** Names the current instance, when the command gives a name. */
-    private function name(mixed $name): void
+    /** Names an instance, when the command gives a name. */
+    private function name(mixed $name, CompiledModule $instance): void
     {
-        if (null === $name || null === $this->current) {
+        if (null === $name) {
             return;
         }
-        $this->named[Field::string($name)] = $this->current;
+        $this->named[Field::string($name)] = $instance;
         if ($this->registerNamed) {
-            $this->linker->register(Field::string($name), $this->current);
+            $this->linker->register(Field::string($name), $instance);
         }
     }
 

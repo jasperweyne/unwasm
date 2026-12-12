@@ -33,6 +33,11 @@ modules that are used as libraries by your PHP code.
 * **WASI preview1** for programs built against it. It sandboxes the module to
   its preopened directories, can cap descriptors and file sizes, and can serve
   connections on listening sockets you give it.
+* **Threads.** The [threads proposal](https://github.com/WebAssembly/threads)
+  (shared memories and atomic instructions) passes its testsuite, and WASI
+  programs can spawn threads (wasi-threads, as `wasm32-wasip1-threads`
+  toolchains build them). In PHP, threads are Fibers that take turns: they make
+  progress, but not in parallel.
 
 ## Examples
 
@@ -40,6 +45,13 @@ Run JavaScript with [QuickJS](https://github.com/quickjs-ng/quickjs):
 
 ```bash
 vendor/bin/unwasm run https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-wasi.wasm -e 'console.log([2, 3, 7].reduce((a, b) => a * b))'
+```
+
+Capture a frame from a video with [FFmpeg](https://github.com/yamt/FFmpeg-WASI):
+
+```bash
+# Make sure a file `video.mp4` is present in the current directory
+vendor/bin/unwasm run --dir .::/w https://github.com/yamt/FFmpeg-WASI/releases/download/yamt-20230403/ffmpeg.wasm -ss 5 -i /w/video.mp4 -frames:v 1 /w/shot.png
 ```
 
 More examples? Create a PR to add them here!
@@ -72,7 +84,7 @@ compiler's wasm build in Wasmtime or Node.js, else PHP. Without PHP, the
 line in Wasmtime:
 
 ```bash
-wasmtime run --dir . unwasm-0.1.0.wasm compile app.wasm -o app.php
+wasmtime run --dir . unwasm-0.1.0.wasm compile app.wasm -o app
 ```
 
 The same from PHP:
@@ -93,6 +105,14 @@ system's temporary directory by default, else `var/work-<uid>` in the
 package (for shared hosting, which often keeps PHP out of the temporary
 directory), or pass `workspace: new \UnWasm\Workspace('/var/cache/unwasm')`.
 
+Modules compiled to PHP run several times faster with OPcache, which PHP
+leaves off for the command line by default (`opcache.enable_cli`). Where PHP
+has OPcache, `unwasm` restarts itself with it on, and keeps what OPcache
+optimized in the workspace (`opcache/`), so later runs skip that work. The
+restarted PHP reads the same ini files, but not options given with `-d`;
+`UNWASM_NO_RESTART=1` turns the restart off. Where PHP code runs modules, as
+under PHP-FPM, enable OPcache in PHP's configuration.
+
 ### Use a module as a library
 
 A module without `_start` is instantiated instead, in the fastest engine
@@ -101,7 +121,7 @@ available, for PHP to call its exported functions and work in its memory:
 ```php
 use UnWasm\UnWasm;
 
-$lib = (new UnWasm())->runFile('lib.wasm', ['add' => [['i32', 'i32'], ['i32']]]);
+$lib = (new UnWasm())->runFile('lib.wasm');
 
 [$sum] = $lib->call('add', 2, 3);
 $lib->write(0, 'hello');
@@ -109,9 +129,12 @@ $bytes = $lib->read(0, 5);
 ```
 
 The `ModuleInstance` is the same whatever runs it. Node.js and Wasmtime run
-it in a separate process, which calls only the functions you declare (name
-=> parameter types and result types, of `i32`, `i64`, `f32` and `f64`) and
-gives the module no standard streams: they carry the calls. For an instance
+it in a separate process, which calls only the exported functions whose
+parameters and results are `i32`, `i64`, `f32` or `f64`, as the module says,
+and gives the module no standard streams: they carry the calls. A module in
+the text format says nothing PHP reads: declare its functions, as name =>
+parameter types and result types (`['add' => [['i32', 'i32'], ['i32']]]`,
+the second argument of `runFile()`). For an instance
 with streams, pass the `php` engine. The module may import WASI (with the
 `args`, `env` and `preopens` you give); a `proc_exit` ends the call with a
 `UnWasm\Wasi\ProcExit`. For a module that imports PHP functions, compile it to
@@ -123,12 +146,15 @@ compiles it the first time it sees it and keeps the class in the workspace.
 Compile the module to a PHP class once, while building your application:
 
 ```bash
-vendor/bin/unwasm compile lib.wasm --class 'App\Wasm\Lib' -o src/Wasm/Lib.php
+vendor/bin/unwasm compile lib.wasm --class 'App\Wasm\Lib' -o src/Wasm
 ```
 
-The class needs only the runtime (`lib/`): no compiler, engines or processes
-at runtime. Instantiate it with a
-`Linker`, which provides its imports:
+This writes the class to `src/Wasm/Lib.php`, and its functions to chunk
+classes of a file each (`LibChunk0.php`, ...), which load when one of their
+functions is first called, so a run loads only the code it uses: autoload
+them as PSR-4. The class needs only the runtime (`lib/`): no compiler, engines
+or processes at runtime. Instantiate it with a `Linker`, which provides its
+imports:
 
 ```php
 use App\Wasm\Lib;
@@ -157,6 +183,11 @@ $linker->register(Wasi::MODULE, $wasi);
 $status = $wasi->start($linker->instantiate(App\Wasm\App::class));
 ```
 
+An application that spawns threads (it imports `wasi` `thread-spawn`) also
+needs `\UnWasm\Wasi\WasiThreads::provide($linker, App\Wasm\App::class);`
+before it is instantiated: it creates the shared memory the module imports, and
+starts each thread as a new instance of the class.
+
 Classes compiled for the default `int64` target need 64-bit PHP; compile with
 `--target int32` for code that runs on 32-bit PHP as well.
 
@@ -165,11 +196,19 @@ Classes compiled for the default `int64` target need 64-bit PHP; compile with
   overflow cannot be caught, so the budget is conservative.
 * Transpiled code is slower than native WebAssembly by orders of magnitude.
 * Compiling in PHP (the `php` engine) loads the compiler compiled to PHP,
-  which takes about 200 MB: set `memory_limit` to 256M or more, or compile the
-  modules ahead of time with `unwasm compile`, which uses a faster compiler
-  where there is one.
+  which takes about 100 MB, and more for large modules (about 200 MB for a
+  2 MB module): raise `memory_limit` for those, or compile the modules ahead of
+  time with `unwasm compile`, which uses a faster compiler where there is one.
+  Large modules also take minutes to compile in PHP, longer than a web
+  request may run: compile them ahead of time.
 * A module gets only the standard streams you pass (`unwasm run` passes the
   process's): without them, it has no stdin and its output is discarded.
+* Threads in PHP take turns: one runs until it waits (`memory.atomic.wait`, as
+  locks do, or `sched_yield`) or has made many atomic accesses in a row, as a
+  thread spinning on a flag does. Work between them holds up the other threads,
+  and so does a blocking WASI call, such as a sleep or a read. Where every
+  thread waits without a timeout, the module traps ("deadlock") rather than
+  hanging.
 
 ## License
 UnWasm is licensed under the Apache License, Version 2.0. Please refer to the

@@ -42,7 +42,8 @@ use UnWasm\Engine\Wasmtime\Wasmtime;
  *   sandbox for modules that are not trusted (as its documentation says): leave
  *   it out for those (SANDBOXED);
  * - wasmtime: natively, in a Wasmtime process, which sees only what it is given;
- *   downloaded when none is installed, given an HTTP client;
+ *   downloaded when none is installed, given an HTTP client. Neither it nor node
+ *   runs modules that spawn threads (wasi-threads);
  * - php: compiled to PHP by the unwasm compiler (compiler/), with the WASI of
  *   the runtime; runs wherever PHP does (shared hosting included), by orders of
  *   magnitude slower. It confines the module as Wasmtime does, but inside the
@@ -55,15 +56,15 @@ use UnWasm\Engine\Wasmtime\Wasmtime;
  * does (see {@see Engine} for what a run gives), and comes back as an
  * ExitedModuleInstance: its exit status, and no calls. Any other module is
  * instantiated for PHP to call into. An instance in a process calls only the
- * functions and accesses only the memories declared to it, and gets no standard
- * streams, which carry PHP's requests (see Engine\PipeModuleInstance); for an
- * instance with streams, take the `php` engine. Engines import nothing but WASI
- * into a module: a module that imports PHP functions goes through
- * Engine\PhpEngine::link().
+ * functions (by default, every exported function of numbers) and accesses only
+ * the memories declared to it, and gets no standard streams, which carry PHP's
+ * requests (see Engine\PipeModuleInstance); for an instance with streams, take
+ * the `php` engine. Engines import nothing but WASI into a module: a module
+ * that imports PHP functions goes through Engine\PhpEngine::link().
  *
  *     $status = (new UnWasm())->runFile('app.wasm', args: ['--verbose'], preopens: ['/data' => $dir])->exitCode();
  *
- *     $lib = (new UnWasm())->runFile('lib.wasm', ['add' => [['i32', 'i32'], ['i32']]]);
+ *     $lib = (new UnWasm())->runFile('lib.wasm');
  *     [$sum] = $lib->call('add', 2, 3);
  *
  *     $http = new \Symfony\Component\HttpClient\Psr18Client(); // client and request factory
@@ -123,21 +124,23 @@ final class UnWasm
      * Runs a command module (binary or text format) to its end, or instantiates
      * any other module for PHP to call into.
      *
-     * @param array<string, array{list<string>, list<string>}> $functions the
-     *                                                                    functions PHP calls: name => [parameter types, result types], of
-     *                                                                    i32, i64, f32 and f64 (what an instance in a process can call)
-     * @param list<string>                                     $args      the command line, program name first
-     * @param array<string, string>                            $env       environment variables (none are inherited)
-     * @param array<string, string>                            $preopens  guest path => host directory
-     * @param resource|string|null                             $stdin     what it reads, default: none
-     * @param resource|null                                    $stdout    where it writes, default: none (discarded)
-     * @param resource|null                                    $stderr    where it writes errors, default: none (discarded)
-     * @param list<string>                                     $memories  the memories PHP reads and writes, by export name
-     *                                                                    (what an instance in a process can access)
+     * @param ?array<string, array{list<string>, list<string>}> $functions the
+     *                                                                     functions PHP calls: name => [parameter types, result types], of
+     *                                                                     i32, i64, f32 and f64 (what an instance in a process can call);
+     *                                                                     null for every exported function of those types, which a
+     *                                                                     module in the binary format gives
+     * @param list<string>                                      $args      the command line, program name first
+     * @param array<string, string>                             $env       environment variables (none are inherited)
+     * @param array<string, string>                             $preopens  guest path => host directory
+     * @param resource|string|null                              $stdin     what it reads, default: none
+     * @param resource|null                                     $stdout    where it writes, default: none (discarded)
+     * @param resource|null                                     $stderr    where it writes errors, default: none (discarded)
+     * @param list<string>                                      $memories  the memories PHP reads and writes, by export name
+     *                                                                     (what an instance in a process can access)
      *
      * @throws Compiler\CompileException when the module does not compile
      */
-    public function run(string $wasm, array $functions = [], array $args = ['main.wasm'], array $env = [], array $preopens = [], mixed $stdin = null, mixed $stdout = null, mixed $stderr = null, array $memories = ['memory']): ModuleInstance
+    public function run(string $wasm, ?array $functions = null, array $args = ['main.wasm'], array $env = [], array $preopens = [], mixed $stdin = null, mixed $stdout = null, mixed $stderr = null, array $memories = ['memory']): ModuleInstance
     {
         $command = new Command($args, $env, $preopens, $stdin, $stdout, $stderr);
         if (Module::isCommand($wasm)) {
@@ -151,19 +154,19 @@ final class UnWasm
      * Runs or instantiates a module file (see {@see self::run()}), with its
      * path as the program name.
      *
-     * @param array<string, array{list<string>, list<string>}> $functions the
-     *                                                                    functions PHP calls (see {@see self::run()})
-     * @param list<string>                                     $args      the module's arguments
-     * @param array<string, string>                            $env       environment variables (none are inherited)
-     * @param array<string, string>                            $preopens  guest path => host directory
-     * @param resource|string|null                             $stdin     what it reads, default: none
-     * @param resource|null                                    $stdout    where it writes, default: none (discarded)
-     * @param resource|null                                    $stderr    where it writes errors, default: none (discarded)
-     * @param list<string>                                     $memories  the memories PHP reads and writes, by export name
+     * @param ?array<string, array{list<string>, list<string>}> $functions the
+     *                                                                     functions PHP calls (see {@see self::run()})
+     * @param list<string>                                      $args      the module's arguments
+     * @param array<string, string>                             $env       environment variables (none are inherited)
+     * @param array<string, string>                             $preopens  guest path => host directory
+     * @param resource|string|null                              $stdin     what it reads, default: none
+     * @param resource|null                                     $stdout    where it writes, default: none (discarded)
+     * @param resource|null                                     $stderr    where it writes errors, default: none (discarded)
+     * @param list<string>                                      $memories  the memories PHP reads and writes, by export name
      *
      * @throws \RuntimeException when the file cannot be read
      */
-    public function runFile(string $path, array $functions = [], array $args = [], array $env = [], array $preopens = [], mixed $stdin = null, mixed $stdout = null, mixed $stderr = null, array $memories = ['memory']): ModuleInstance
+    public function runFile(string $path, ?array $functions = null, array $args = [], array $env = [], array $preopens = [], mixed $stdin = null, mixed $stdout = null, mixed $stderr = null, array $memories = ['memory']): ModuleInstance
     {
         $wasm = @file_get_contents($path);
         if (false === $wasm) {

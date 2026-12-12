@@ -24,6 +24,7 @@ use Psr\Clock\ClockInterface;
 use Random\Randomizer;
 use UnWasm\Runtime\Extern\Memory;
 use UnWasm\Runtime\Math\Target32\I64;
+use UnWasm\Runtime\Threads\Scheduler;
 use UnWasm\Wasi\Abi;
 use UnWasm\Wasi\Errno;
 use UnWasm\Wasi\ProcExit;
@@ -148,9 +149,11 @@ final class EnvironmentCalls
         throw new WasiError(Errno::NOSYS);
     }
 
-    #[Syscall('sched_yield', ':i')]
+    /** Lets the other threads run (wasi-threads, see {@see Scheduler::yield()}). */
+    #[Syscall('sched_yield', ':i', faults: false)]
     public function schedYield(): void
     {
+        Scheduler::yield();
     }
 
     /**

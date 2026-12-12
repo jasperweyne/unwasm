@@ -56,7 +56,7 @@ final class PhpAppCompiler implements Compiler
     public static function bundled(?Target $target = null, Workspace $workspace = new Workspace()): ?self
     {
         $target ??= Platform::host()->bestTarget();
-        $file = dirname(__DIR__, 2)."/var/selfhost/compiler-wasi-{$target->value}.php";
+        $file = dirname(__DIR__, 2)."/var/selfhost/compiler-wasi-{$target->value}/Compiler.php";
         $class = 'UnWasm\\SelfHosted\\Wasi\\'.ucfirst($target->value).'\\Compiler';
 
         return is_file($file) ? new self($file, $class, $workspace) : null;

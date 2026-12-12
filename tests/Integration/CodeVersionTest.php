@@ -84,7 +84,9 @@ final class CodeVersionTest extends TestCase
 
             public function run(array $args, string $input): string
             {
-                return preg_replace('/CODE_VERSION = \d+;/', 'CODE_VERSION = 999;', $this->native->run($args, $input)) ?? '';
+                // as long as the version it replaces: the output gives each
+                // file's length
+                return preg_replace('/CODE_VERSION = \d;/', 'CODE_VERSION = 9;', $this->native->run($args, $input)) ?? '';
             }
 
             public function id(): string
@@ -105,14 +107,16 @@ final class CodeVersionTest extends TestCase
      */
     private static function compile(string $name, \Closure $edit): string
     {
-        $native = TestCompiler::get();
         /** @var class-string<CompiledModule> $class */
         $class = "UnWasm\\Tests\\CodeVersion\\$name";
         if (!class_exists($class, false)) {
-            $code = $edit($native->run(['compile', '--class', $class, '--target', 'int32'], self::WAT));
-            // eval the code without its open tag: PHP 8.2 rejects closing the
-            // tag first, as inline output before declare(strict_types=1)
-            eval((string) preg_replace('/^<\?php\s*/', '', $code));
+            $files = (new PhpEngine(TestCompiler::get(), new CompileOptions(Target::Int32), workspace: Workspace::memory()))->compile(self::WAT, $class);
+            $files["$name.php"] = $edit($files["$name.php"]);
+            foreach ($files as $code) {
+                // eval the code without its open tag: PHP 8.2 rejects closing
+                // the tag first, as inline output before declare(strict_types=1)
+                eval((string) preg_replace('/^<\?php\s*/', '', $code));
+            }
         }
 
         return $class;

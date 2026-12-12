@@ -24,6 +24,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use Psr\Log\AbstractLogger;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Cache\Psr16Cache;
+use Symfony\Component\Filesystem\Filesystem;
 use UnWasm\Compiler\CompileException;
 use UnWasm\Compiler\CompileOptions;
 use UnWasm\Compiler\Compiler;
@@ -112,6 +113,33 @@ final class PhpEngineTest extends EngineTestCase
         $linker = new Linker();
         self::assertSame(16777216.0, $linker->instantiate($exact)->invoke('f', 16777216.0));
         self::assertSame(16777217.0, $linker->instantiate($fast)->invoke('f', 16777216.0));
+    }
+
+    public function testKeepsChunksThatLoadWhenTheirFunctionsAreFirstCalled(): void
+    {
+        $dir = sys_get_temp_dir().'/unwasm-chunks-'.bin2hex(random_bytes(6));
+        // a body over the chunk size (32 KiB of wasm) fills chunk 0, so the
+        // exports land in chunk 1
+        $wat = '(module
+            (func $big (result i32) '.str_repeat('i32.const 1 drop ', 12000).' i32.const 7)
+            (func (export "small") (result i32) (i32.add (call $big) (i32.const 1)))
+            (func (export "const") (result i32) (i32.const 3)))';
+        try {
+            $class = (new PhpEngine(TestCompiler::get(), new CompileOptions(Target::Int32), workspace: new Workspace($dir)))->load($wat);
+            self::assertCount(3, glob("$dir/code/*/*.php") ?: [], 'the class and its two chunks');
+            $instance = (new Linker())->instantiate($class);
+            self::assertFalse(class_exists($class.'Chunk1', false), 'no function called yet');
+
+            self::assertSame(3, $instance->invoke('const'));
+            self::assertTrue(class_exists($class.'Chunk1', false));
+            self::assertFalse(class_exists($class.'Chunk0', false), 'not called yet');
+
+            self::assertSame(8, $instance->invoke('small'));
+            self::assertTrue(class_exists($class.'Chunk0', false));
+            self::assertFalse(class_exists($class.'Chunk0/../../x', true), 'only chunk names load');
+        } finally {
+            (new Filesystem())->remove($dir);
+        }
     }
 
     public function testReportsCompileErrors(): void

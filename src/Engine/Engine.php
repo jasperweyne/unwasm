@@ -60,11 +60,13 @@ interface Engine
      * Instantiates a module (binary or text format) that is not a command for
      * PHP to call into, with WASI as the command gives it.
      *
-     * @param array<string, array{list<string>, list<string>}> $functions the
-     *                                                                    functions PHP calls: name => [parameter types, result types], of
-     *                                                                    i32, i64, f32 and f64 (what an instance in a process can call)
-     * @param list<string>                                     $memories  the memories PHP reads and writes, by
-     *                                                                    export name (what an instance in a process can access)
+     * @param ?array<string, array{list<string>, list<string>}> $functions the
+     *                                                                     functions PHP calls: name => [parameter types, result types], of
+     *                                                                     i32, i64, f32 and f64 (what an instance in a process can call);
+     *                                                                     null for every exported function of those types, which a
+     *                                                                     module in the binary format gives (see {@see Module::functions()})
+     * @param list<string>                                      $memories  the memories PHP reads and writes, by
+     *                                                                     export name (what an instance in a process can access)
      *
      * @throws CompileException                        when the module is
      *                                                 malformed or invalid
@@ -76,5 +78,5 @@ interface Engine
      * @throws \UnWasm\Runtime\Exception\LinkException when an instance in PHP
      *                                                 cannot be linked
      */
-    public function instantiate(string $wasm, Command $command = new Command(), array $functions = [], array $memories = ['memory']): ModuleInstance;
+    public function instantiate(string $wasm, Command $command = new Command(), ?array $functions = null, array $memories = ['memory']): ModuleInstance;
 }

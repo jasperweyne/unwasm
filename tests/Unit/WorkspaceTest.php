@@ -51,7 +51,34 @@ final class WorkspaceTest extends TestCase
         $this->roundTrip(new Workspace($this->path));
 
         // written atomically: no temporary files are left behind
-        self::assertSame(["{$this->path}/code/UnWasm.Tests.Unit.Stored{$this->suffix}.php"], glob("{$this->path}/code/*") ?: []);
+        self::assertSame(["{$this->path}/code/UnWasm.Tests.Unit.Stored{$this->suffix}/Stored{$this->suffix}.php"], glob("{$this->path}/code/*/*") ?: []);
+    }
+
+    public function testKeepsTheFilesAClassLoadsNextToIt(): void
+    {
+        $workspace = new Workspace($this->path);
+        $suffix = bin2hex(random_bytes(4));
+        $class = "UnWasm\\Tests\\Unit\\Loads$suffix";
+        $workspace->storeClass($class, "<?php\n\nnamespace UnWasm\\Tests\\Unit;\n\nrequire __DIR__.'/Loaded.php';\n\nfinal class Loads$suffix {}\n", [
+            'Loaded.php' => "<?php\n\nnamespace UnWasm\\Tests\\Unit;\n\nfinal class Loaded$suffix {}\n",
+        ]);
+
+        self::assertTrue($workspace->loadClass($class));
+        self::assertTrue(class_exists("UnWasm\\Tests\\Unit\\Loaded$suffix", false));
+    }
+
+    public function testLoadsTheFilesWithTheClassWithoutADirectory(): void
+    {
+        $workspace = Workspace::memory();
+        $suffix = bin2hex(random_bytes(4));
+        $class = "UnWasm\\Tests\\Unit\\Base$suffix";
+        // after the class: they may extend it
+        $workspace->storeClass($class, "<?php\n\nnamespace UnWasm\\Tests\\Unit;\n\nclass Base$suffix {}\n", [
+            'Extends.php' => "<?php\n\nnamespace UnWasm\\Tests\\Unit;\n\nfinal class Extends$suffix extends Base$suffix {}\n",
+        ]);
+
+        self::assertTrue($workspace->loadClass($class));
+        self::assertTrue(class_exists("UnWasm\\Tests\\Unit\\Extends$suffix", false));
     }
 
     public function testKeepsClassesInTheCacheWithoutADirectory(): void
@@ -172,18 +199,6 @@ final class WorkspaceTest extends TestCase
         new Workspace($this->path);
 
         self::assertDirectoryDoesNotExist($this->path);
-    }
-
-    public function testRefusesADirectoryOthersCanWriteTo(): void
-    {
-        if (\PHP_OS_FAMILY === 'Windows') {
-            self::markTestSkipped('permissions are not checked on Windows');
-        }
-        mkdir($this->path, 0o777);
-        chmod($this->path, 0o777);
-
-        $this->expectException(\RuntimeException::class);
-        (new Workspace($this->path))->loadClass('UnWasm\\Tests\\Planted');
     }
 
     /**

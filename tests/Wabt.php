@@ -162,7 +162,7 @@ final class Wabt
             return (string) file_get_contents($file);
         }
         try {
-            $wasm = self::tests()->wat2wasm($source, ['--no-check']);
+            $wasm = self::tests()->wat2wasm($source, ['--no-check', '--enable-threads']);
         } catch (\RuntimeException $e) {
             Assert::markTestSkipped($e->getMessage());
         }

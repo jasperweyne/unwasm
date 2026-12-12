@@ -34,8 +34,8 @@ final class RecordingEngine implements Engine
     public ?string $called = null;
     public ?string $wasm = null;
     public ?Command $command = null;
-    /** @var array<string, array{list<string>, list<string>}> */
-    public array $functions = [];
+    /** @var ?array<string, array{list<string>, list<string>}> */
+    public ?array $functions = null;
 
     public function run(string $wasm, Command $command = new Command()): int
     {
@@ -44,7 +44,7 @@ final class RecordingEngine implements Engine
         return 3;
     }
 
-    public function instantiate(string $wasm, Command $command = new Command(), array $functions = [], array $memories = ['memory']): ModuleInstance
+    public function instantiate(string $wasm, Command $command = new Command(), ?array $functions = null, array $memories = ['memory']): ModuleInstance
     {
         [$this->called, $this->wasm, $this->command, $this->functions] = ['instantiate', $wasm, $command, $functions];
 

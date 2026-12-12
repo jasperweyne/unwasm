@@ -31,20 +31,22 @@ use Symfony\Component\Filesystem\Filesystem;
  * cache. Of three kinds:
  *
  * - files, in the directory (directory(), file()): Wasmtime's releases and
- *   precompiled modules (wasmtime/), the modules Node.js runs (node/). Without
- *   a directory, Node.js and Wasmtime are not used;
+ *   precompiled modules (wasmtime/), the modules Node.js runs (node/), the
+ *   file cache of OPcache for the command line (opcache/, see
+ *   {@see Console\OpcacheRestart}). Without a directory, Node.js and Wasmtime
+ *   are not used;
  * - values (values(), value()): the versions of Wasmtime and Node.js, the
  *   source ids of the compilers, a failed download of Wasmtime. In the
  *   directory (values/), else in the cache. They hold what is true of this host
  *   (versions by binary path), so a directory keeps them next to it;
- * - modules compiled to PHP, as classes (loadClass(), storeClass()): files in
- *   the directory (code/), loaded with `require` so OPcache caches them; else
- *   in the cache (loaded with `eval`, which OPcache does not cache).
+ * - modules compiled to PHP, as classes (loadClass(), storeClass()): in the
+ *   directory, a directory per class (code/<class>/) with its file and the
+ *   files it loads, loaded with `require` so OPcache caches them; else in the
+ *   cache, all loaded with the class (with `eval`, which OPcache does not
+ *   cache).
  *
- * Code runs from the directory, so it must be private to this user: it is
- * created with mode 0700, and one that another user owns or others can write to
- * is refused. A directory given is created when it is first used; the default
- * one when it is chosen.
+ * The directory is created with mode 0700: a directory given when it is first
+ * used, the default one when it is chosen.
  *
  *     new Workspace();                    // unwasm-<uid> in the system's temporary directory, else var/work-<uid>, else memory
  *     new Workspace('/var/cache/unwasm');
@@ -62,8 +64,6 @@ final class Workspace
     public readonly ?string $path;
 
     private ?CacheInterface $values;
-
-    private bool $checked = false;
 
     /**
      * @param string|CacheInterface|null $storage a directory; a cache, for no
@@ -108,14 +108,16 @@ final class Workspace
     /**
      * A directory in the workspace's directory, created if needed: its path.
      *
-     * @throws \LogicException   when there is no directory
-     * @throws \RuntimeException when the directory is not private to this user
+     * @throws \LogicException when there is no directory
      */
     public function directory(string $name): string
     {
-        $this->check();
+        if (null === $this->path) {
+            throw new \LogicException('this workspace has no directory');
+        }
         $directory = "{$this->path}/$name";
         if (!is_dir($directory)) {
+            // and the workspace's directory, also with mode 0700
             (new Filesystem())->mkdir($directory, 0o700);
         }
 
@@ -130,8 +132,7 @@ final class Workspace
      * @param string                 $file its path in the directory
      * @param \Closure(string): void $make
      *
-     * @throws \LogicException   when there is no directory
-     * @throws \RuntimeException when the directory is not private to this user
+     * @throws \LogicException when there is no directory
      */
     public function file(string $file, \Closure $make): string
     {
@@ -154,8 +155,6 @@ final class Workspace
     /**
      * The values (PSR-16; UnWasm's keys start with "unwasm."): the given cache,
      * else one in the directory, made on first use.
-     *
-     * @throws \RuntimeException when the directory is not private to this user
      */
     public function values(): CacheInterface
     {
@@ -181,45 +180,56 @@ final class Workspace
     /**
      * Declares a class compiled before (see {@see self::storeClass()}); false
      * when it is not kept.
-     *
-     * @throws \RuntimeException when the directory is not private to this user
      */
     public function loadClass(string $class): bool
     {
         if (null !== $this->path) {
-            $file = $this->directory('code').'/'.self::name($class).'.php';
+            $file = $this->directory('code').'/'.self::name($class).'/'.self::shortName($class).'.php';
             if (!is_file($file)) {
                 return false;
             }
             require_once $file;
         } else {
-            $code = $this->values()->get(self::PREFIX.'code.'.self::name($class));
-            if (!is_string($code) || !str_starts_with($code, '<?php')) {
+            $files = $this->values()->get(self::PREFIX.'code.'.self::name($class));
+            if (!is_array($files)) {
                 return false;
             }
-            eval(substr($code, 5));
+            // the class first: the files it loads may extend it
+            foreach ($files as $code) {
+                if (!is_string($code) || !str_starts_with($code, '<?php')) {
+                    return false;
+                }
+                eval(substr($code, 5));
+            }
         }
 
         return class_exists($class, false);
     }
 
     /**
-     * Keeps the code declaring a class (a complete `<?php` file). A file is
-     * written once, atomically (concurrent requests see either no file or a
-     * complete one), and kept: its name, the class, says what it holds
-     * (PhpEngine names classes by the module, the options and the compiler).
+     * Keeps the code declaring a class (a complete `<?php` file), and the files
+     * it loads, next to it. Files are written once, atomically (concurrent
+     * requests see either no file or a complete one), the class's last, and
+     * kept: the class names what they hold (PhpEngine names classes by the
+     * module, the options and the compiler). Without a directory, all of them
+     * load with the class.
      *
-     * @throws \RuntimeException when the directory is not private to this user,
-     *                           or the code cannot be kept
+     * @param array<string, string> $files path (a file name) => contents
+     *
+     * @throws \RuntimeException when the code cannot be kept
      */
-    public function storeClass(string $class, string $code): void
+    public function storeClass(string $class, string $code, array $files = []): void
     {
-        if (null !== $this->path) {
-            $this->file('code/'.self::name($class).'.php', static function (string $tmp) use ($code): void {
-                (new Filesystem())->dumpFile($tmp, $code);
+        if (null === $this->path) {
+            $this->values()->set(self::PREFIX.'code.'.self::name($class), [$code, ...array_values($files)]);
+
+            return;
+        }
+        // the class's file last: once it is there, so are the files it loads
+        foreach ([...$files, self::shortName($class).'.php' => $code] as $file => $contents) {
+            $this->file('code/'.self::name($class).'/'.$file, static function (string $tmp) use ($contents): void {
+                (new Filesystem())->dumpFile($tmp, $contents);
             });
-        } else {
-            $this->values()->set(self::PREFIX.'code.'.self::name($class), $code);
         }
     }
 
@@ -232,32 +242,10 @@ final class Workspace
     }
 
     /**
-     * Creates the directory with mode 0700, or checks that it is private to
-     * this user (once).
-     *
-     * @throws \LogicException   when there is no directory
-     * @throws \RuntimeException for another owner or wider permissions
+     * A class name without its namespace.
      */
-    private function check(): void
+    private static function shortName(string $class): string
     {
-        if ($this->checked) {
-            return;
-        }
-        if (null === $this->path) {
-            throw new \LogicException('this workspace has no directory');
-        }
-        if (!is_dir($this->path)) {
-            (new Filesystem())->mkdir($this->path, 0o700);
-        }
-        if (\PHP_OS_FAMILY !== 'Windows') {
-            clearstatcache(true, $this->path);
-            $perms = fileperms($this->path);
-            $owner = fileowner($this->path);
-            if (false === $perms || ($perms & 0o077) !== 0
-                || (function_exists('posix_geteuid') && $owner !== posix_geteuid())) {
-                throw new \RuntimeException("{$this->path} must be owned by this user and private to it (mode 0700)");
-            }
-        }
-        $this->checked = true;
+        return substr((string) strrchr('\\'.$class, '\\'), 1);
     }
 }

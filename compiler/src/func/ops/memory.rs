@@ -16,8 +16,9 @@
 
 //! Linear memory access, on the binary string of a runtime `Memory`.
 //!
-//! Loads use `unpack` with an offset (`ord` for a byte); integer stores write
-//! each byte in place, a constant as literal bytes. Accesses are bounds-checked
+//! Loads use `unpack` with an offset (a byte, the table `Memory::$ord`);
+//! integer stores write each byte in place, from the table `Memory::$chr` (see
+//! [`ByteTable`]), a constant as literal bytes. Accesses are bounds-checked
 //! explicitly, unless a check for the same local address still holds (see
 //! [`bounds`](crate::func::bounds)). A function that uses a memory often reads
 //! it through a local reference `$m{i}` instead of the property (see
@@ -42,6 +43,41 @@ const LOOP_WEIGHT: u32 = 8;
 /// Uses (by weight) from which a function reads a memory through a local
 /// reference, which costs about as much as two property reads.
 pub(in crate::func) const ALIAS_USES: u32 = 3;
+
+/// A table of the runtime's `Memory` that stands in for an internal call on
+/// every byte (see [`FuncGen::byte_table`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::func) enum ByteTable {
+    /// `Memory::$chr`, for `chr`: byte values to one-byte strings.
+    Chr = 0,
+    /// `Memory::$ord`, for `ord`: one-byte strings to byte values.
+    Ord = 1,
+}
+
+impl ByteTable {
+    pub(in crate::func) const ALL: [Self; 2] = [Self::Chr, Self::Ord];
+
+    /// The name of the property, and of the local copy for a function that
+    /// uses the table often.
+    pub(in crate::func) fn name(self) -> &'static str {
+        match self {
+            Self::Chr => "chr",
+            Self::Ord => "ord",
+        }
+    }
+
+    /// The placeholder in the function's text.
+    pub(in crate::func) fn token(self) -> String {
+        format!("@@{}@@", self.name())
+    }
+}
+
+/// An unsigned byte read, through the byte table `Memory::$ord`.
+const U8: &str = "{ord}[{m}[$ea]]";
+
+/// An unsigned 16-bit read: two bytes through the byte table cost less than
+/// `unpack`.
+const U16: &str = "({ord}[{m}[$ea]] | {ord}[{m}[{ea1}]] << 8)";
 
 /// A checked effective address.
 pub(in crate::func) struct Ea {
@@ -85,6 +121,9 @@ impl FuncGen<'_, '_> {
     /// Handles loads, stores, `memory.size` and `memory.grow`.
     pub(in crate::func) fn memory_op(&mut self, op: &Operator<'_>) -> bool {
         use ValType::{F32, F64, I32, I64};
+        const S8: &str = "({ord}[{m}[$ea]] << 56 >> 56)";
+        // the sign comes with the high byte
+        const S16: &str = "({ord}[{m}[$ea]] | {ord}[{m}[{ea1}]] << 56 >> 48)";
         if self.int32 && self.access_op32(op) {
             return true;
         }
@@ -101,26 +140,14 @@ impl FuncGen<'_, '_> {
                 self.load(memarg, 4, F32, "F32::fromBits(\\unpack('V', {m}, $ea)[1])");
             }
             Operator::F64Load { memarg } => self.load(memarg, 8, F64, "\\unpack('e', {m}, $ea)[1]"),
-            Operator::I32Load8S { memarg } => {
-                self.load(memarg, 1, I32, "(\\ord({m}[$ea]) << 56 >> 56)");
-            }
-            Operator::I32Load8U { memarg } => self.load(memarg, 1, I32, "\\ord({m}[$ea])"),
-            Operator::I32Load16S { memarg } => {
-                self.load(memarg, 2, I32, "(\\unpack('v', {m}, $ea)[1] << 48 >> 48)");
-            }
-            Operator::I32Load16U { memarg } => {
-                self.load(memarg, 2, I32, "\\unpack('v', {m}, $ea)[1]");
-            }
-            Operator::I64Load8S { memarg } => {
-                self.load(memarg, 1, I64, "(\\ord({m}[$ea]) << 56 >> 56)");
-            }
-            Operator::I64Load8U { memarg } => self.load(memarg, 1, I64, "\\ord({m}[$ea])"),
-            Operator::I64Load16S { memarg } => {
-                self.load(memarg, 2, I64, "(\\unpack('v', {m}, $ea)[1] << 48 >> 48)");
-            }
-            Operator::I64Load16U { memarg } => {
-                self.load(memarg, 2, I64, "\\unpack('v', {m}, $ea)[1]");
-            }
+            Operator::I32Load8S { memarg } => self.load(memarg, 1, I32, S8),
+            Operator::I32Load8U { memarg } => self.load(memarg, 1, I32, U8),
+            Operator::I32Load16S { memarg } => self.load(memarg, 2, I32, S16),
+            Operator::I32Load16U { memarg } => self.load(memarg, 2, I32, U16),
+            Operator::I64Load8S { memarg } => self.load(memarg, 1, I64, S8),
+            Operator::I64Load8U { memarg } => self.load(memarg, 1, I64, U8),
+            Operator::I64Load16S { memarg } => self.load(memarg, 2, I64, S16),
+            Operator::I64Load16U { memarg } => self.load(memarg, 2, I64, U16),
             Operator::I64Load32S { memarg } => {
                 self.load(memarg, 4, I64, "(\\unpack('V', {m}, $ea)[1] << 32 >> 32)");
             }
@@ -207,18 +234,32 @@ impl FuncGen<'_, '_> {
         let off = memarg.offset;
         let is64 = self.mem64(index);
         // the address as an int, negative when it is out of range
-        let base = self.index_arg(&addr, is64);
+        let mut base = self.index_arg(&addr, is64);
         let local = match addr.deps.locals[..] {
             [n] if addr.shape == Shape::Var && addr.expr == format!("$l{n}") => Some(n),
             _ => None,
         };
         let end = off.saturating_add(u64::from(bytes));
         let mut checked = self.precision.bounds_checks;
-        if let Some(n) = local {
+        if let (Some(n), true) = (local, checked) {
             // a known check means in bounds, so not negative and the sum fits
             let record = !self.int32 || i32::try_from(off).is_ok();
-            if self.bounds.holds(mem, n, end, record) {
+            // an i32 address made unsigned (Int64 target): the check keeps it
+            // in `$u{n}` when an access it covers uses it, through the
+            // placeholder `@@U{token}@@` (see `resolve_unsigned`)
+            let masked = base == format!("($l{n} & 0xFFFFFFFF)");
+            let token = self.unsigned.len();
+            if let Some(t) = self.bounds.holds(mem, n, end, record, token) {
                 checked = false;
+                if masked {
+                    self.unsigned[t].1 = true;
+                    base = format!("$u{n}");
+                }
+            } else {
+                self.unsigned.push((n, false));
+                if masked {
+                    base = format!("(@@U{token}@@$l{n} & 0xFFFFFFFF)");
+                }
             }
         }
         let plain = base
@@ -301,8 +342,8 @@ impl FuncGen<'_, '_> {
         }
     }
 
-    /// `read` is the load expression, with `{m}` standing for the memory and
-    /// `$ea` for the address.
+    /// `read` is the load expression, with `{m}` standing for the memory,
+    /// `$ea` for the address and `{ea1}` for the address of the next byte.
     pub(in crate::func) fn load(&mut self, memarg: &MemArg, bytes: u32, ty: ValType, read: &str) {
         self.load_hi(memarg, bytes, ty, read, None);
     }
@@ -312,8 +353,12 @@ impl FuncGen<'_, '_> {
     /// evaluated where they are used: they read memory, which stores and calls
     /// first settle (and `$ea`, which the next checked access settles).
     fn load_hi(&mut self, memarg: &MemArg, bytes: u32, ty: ValType, read: &str, hi: Option<&str>) {
-        let ea = self.effective_address(memarg, bytes, true);
-        let expr = ea.read(&read.replace("{m}", &self.mem(ea.mem)));
+        let ea = self.effective_address(memarg, bytes, !read.contains("{ea1}"));
+        let mut read = read.replace("{m}", &self.mem(ea.mem));
+        if read.contains("{ord}") {
+            read = read.replace("{ord}", &self.byte_table(ByteTable::Ord));
+        }
+        let expr = ea.read(&read).replace("{ea1}", &ea.at(1));
         match hi {
             Some(hi) => self.push_stmt_hi(&expr, ty, Some(hi)),
             None if self.split(ty) => self.push_stmt(&expr, ty),
@@ -328,9 +373,26 @@ impl FuncGen<'_, '_> {
     /// function by the local alias `$m{mem}` or by `$this->m{mem}`, depending
     /// on how often (and whether in a loop) the function uses it.
     pub(in crate::func) fn mem(&mut self, mem: usize) -> String {
-        let in_loop = self.frames.iter().any(|f| f.kind == FrameKind::Loop);
-        self.mem_uses[mem] += if in_loop { LOOP_WEIGHT } else { 1 };
+        self.mem_uses[mem] += self.use_weight();
         format!("@@M{mem}@@")
+    }
+
+    /// A byte table (indexed as an array): a token replaced at the end of the
+    /// function by its local copy, which costs a statement once and is then
+    /// cheaper to index than the property, or by the property (see [`Self::mem`]).
+    /// Indexing either costs less than calling `chr` or `ord`.
+    pub(in crate::func) fn byte_table(&mut self, table: ByteTable) -> String {
+        self.table_uses[table as usize] += self.use_weight();
+        table.token()
+    }
+
+    /// How much a use counts towards a local alias: more inside a loop.
+    fn use_weight(&self) -> u32 {
+        if self.frames.iter().any(|f| f.kind == FrameKind::Loop) {
+            LOOP_WEIGHT
+        } else {
+            1
+        }
     }
 
     /// Before a store with the value on top of the address: settles what reads
@@ -425,13 +487,13 @@ impl FuncGen<'_, '_> {
                 "$v".to_string()
             };
             for k in 0..*bytes {
-                // masked: `chr` outside 0..=255 is deprecated as of PHP 8.5
                 let byte = match k {
                     0 => format!("{v} & 255"),
                     k => format!("{v} >> {} & 255", 8 * k),
                 };
+                let chr = self.byte_table(ByteTable::Chr);
                 self.out
-                    .line(format!("{m}[{}] = \\chr({byte});", ea.at(at + k)));
+                    .line(format!("{m}[{}] = {chr}[{byte}];", ea.at(at + k)));
             }
         }
     }
@@ -444,10 +506,8 @@ impl FuncGen<'_, '_> {
         // a sign-extended 32-bit read; `$v` holds the unsigned value
         const U32: &str =
             "(($v = \\unpack('V', {m}, $ea)[1]) > 2147483647 ? $v | (-2147483647 - 1) : $v)";
-        const S8: &str = "(((\\ord({m}[$ea])) ^ 128) - 128)";
-        const U8: &str = "\\ord({m}[$ea])";
-        const S16: &str = "((\\unpack('v', {m}, $ea)[1] ^ 32768) - 32768)";
-        const U16: &str = "\\unpack('v', {m}, $ea)[1]";
+        const S8: &str = "((({ord}[{m}[$ea]]) ^ 128) - 128)";
+        const S16: &str = "({ord}[{m}[$ea]] | (({ord}[{m}[{ea1}]] ^ 128) - 128) << 8)";
         const SIGN: Option<&str> = Some("({lo} >> 31)");
         const ZERO: Option<&str> = Some("0");
         match op {

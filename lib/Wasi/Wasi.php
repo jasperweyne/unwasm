@@ -29,6 +29,7 @@ use UnWasm\Runtime\Extern\FuncRef;
 use UnWasm\Runtime\Extern\Memory;
 use UnWasm\Runtime\HostModule;
 use UnWasm\Runtime\Instance;
+use UnWasm\Runtime\Threads\Scheduler;
 use UnWasm\Wasi\Calls\EnvironmentCalls;
 use UnWasm\Wasi\Calls\FdCalls;
 use UnWasm\Wasi\Calls\PathCalls;
@@ -178,7 +179,7 @@ final class Wasi implements HostModule
                     };
                     // functions returning an errno (all but proc_exit)
                     if (str_ends_with($syscall->type, ':i')) {
-                        $fn = static fn (mixed ...$args): int => self::call($fn, array_values($args));
+                        $fn = static fn (mixed ...$args): int => self::call($fn, array_values($args), $syscall->faults);
                     }
                     $this->functions[$syscall->name] = FuncRef::host($syscall->type, $fn);
                 }
@@ -217,6 +218,7 @@ final class Wasi implements HostModule
 
     /**
      * Runs a command module (its `_start` export) and returns the exit code.
+     * Its threads (see {@see WasiThreads}) end with it, as a process's do.
      */
     public function start(CompiledModule $instance): int
     {
@@ -224,6 +226,8 @@ final class Wasi implements HostModule
             $instance->invoke('_start');
         } catch (ProcExit $exit) {
             return $exit->exitCode;
+        } finally {
+            Scheduler::reset();
         }
 
         return 0;
@@ -242,11 +246,11 @@ final class Wasi implements HostModule
 
     /**
      * Runs a WASI function: a WasiError becomes its errno, an out of bounds
-     * memory access EFAULT.
+     * memory access EFAULT (when it $faults, see {@see Syscall::$faults}).
      *
      * @param list<mixed> $args
      */
-    private static function call(\Closure $fn, array $args): int
+    private static function call(\Closure $fn, array $args, bool $faults): int
     {
         try {
             $fn(...$args);
@@ -254,8 +258,8 @@ final class Wasi implements HostModule
             return Errno::SUCCESS->value;
         } catch (WasiError $e) {
             return $e->errno->value;
-        } catch (Trap) {
-            return Errno::FAULT->value;
+        } catch (Trap $e) {
+            return $faults ? Errno::FAULT->value : throw $e;
         }
     }
 }

@@ -77,8 +77,8 @@ final class NativeCompiler implements Compiler
     }
 
     /**
-     * The command line of the `unwasm` CLI for a request: the input (`-`, the
-     * standard input) after the command.
+     * The command line of the `unwasm` CLI for a request: the input after the
+     * command and the output, both `-` (the standard input and output).
      *
      * @internal for the compilers that run the CLI
      *
@@ -90,7 +90,7 @@ final class NativeCompiler implements Compiler
     {
         $command = array_shift($args) ?? '';
 
-        return [$command, '-', ...$args];
+        return [$command, '-', '-o', '-', ...$args];
     }
 
     /**

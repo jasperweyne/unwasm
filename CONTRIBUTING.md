@@ -12,7 +12,7 @@ compiler/            the compiler, WebAssembly -> PHP (Rust): start at src/lib.r
   src/func/          function bodies; src/func/ops/ has one file per instruction family
   src/wast/          .wast scripts, for the tests
 lib/                 the runtime, all that compiled classes need: start at Runtime/CompiledModule.php
-  Runtime/           linking, values, traps, math per target (Math/)
+  Runtime/           linking, values, traps, math per target (Math/), threads (Threads/)
   Wasi/              WASI preview1: start at Wasi.php; the sandbox is Fd/Walk.php
 src/                 the library: start at UnWasm.php
   Engine/            running modules: Engine.php, one engine per runtime

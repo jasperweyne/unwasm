@@ -30,7 +30,7 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' compiler/Cargo.toml | head -n 1)
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add -f var/selfhost/compiler-int64.php var/selfhost/compiler-int32.php \
+          git add -f var/selfhost/compiler-int64 var/selfhost/compiler-int32 \
             var/selfhost/compiler-lib.wasm var/selfhost/compiler-wasi.wasm var/driver/pipe-driver.wasm
           git commit -m "Release v$version"
           git tag -a "v$version" -m "v$version"

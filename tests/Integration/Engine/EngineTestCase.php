@@ -108,6 +108,22 @@ abstract class EngineTestCase extends TestCase
         }
     }
 
+    /** The threads proposal: atomic instructions on a shared memory. */
+    public function testRunsAtomics(): void
+    {
+        [$status, , $stderr] = $this->runFixture('atomics.wat', new Command(stderr: self::memory()));
+
+        self::assertSame(52, $status, $stderr);
+    }
+
+    /** wasi-threads: ten threads add to a sum, which is the exit status. */
+    public function testRunsThreads(): void
+    {
+        [$status, , $stderr] = $this->runFixture('threads.wat', new Command(stderr: self::memory()));
+
+        self::assertSame(55, $status, $stderr);
+    }
+
     public function testThrowsForAModuleThatDoesNotCompile(): void
     {
         $this->expectException(CompileException::class);
