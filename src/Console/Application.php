@@ -38,6 +38,14 @@ final class Application extends ConsoleApplication
 
     public function run(?InputInterface $input = null, ?OutputInterface $output = null): int
     {
-        return parent::run($input ?? new CommandLineInput(), $output);
+        $input ??= new CommandLineInput();
+        $name = $input->getFirstArgument();
+        if ($input instanceof CommandLineInput && null !== $name && $this->has($name)) {
+            $command = $this->get($name);
+            $command->mergeApplicationDefinition();
+            $input->endOptionsAtModule($command->getDefinition());
+        }
+
+        return parent::run($input, $output);
     }
 }

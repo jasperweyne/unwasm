@@ -18,7 +18,7 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Compiler;
+namespace UnWasm\Compiler\Build;
 
 use UnWasm\Engine\Command;
 use UnWasm\Engine\Node\Node;
@@ -26,7 +26,7 @@ use UnWasm\Engine\NodeEngine;
 use UnWasm\Workspace;
 
 /** The WASI build, run in Node.js (NodeEngine). */
-final class NodeAppCompiler implements Compiler
+final class NodeAppBuild implements CompilerBuild
 {
     private ?string $bytes = null;
 
@@ -39,7 +39,7 @@ final class NodeAppCompiler implements Compiler
     /** The WASI build in var/selfhost/. */
     public static function defaultModule(): string
     {
-        return dirname(__DIR__, 2).'/var/selfhost/compiler-wasi.wasm';
+        return dirname(__DIR__, 3).'/var/selfhost/compiler-wasi.wasm';
     }
 
     /**
@@ -59,15 +59,15 @@ final class NodeAppCompiler implements Compiler
         $stdout = fopen('php://memory', 'w+') ?: throw new \RuntimeException('cannot open a memory stream');
         $stderr = fopen('php://memory', 'w+') ?: throw new \RuntimeException('cannot open a memory stream');
         $this->bytes ??= (string) file_get_contents($this->module);
-        $status = (new NodeEngine($this->node))->run($this->bytes, new Command(['unwasm', ...NativeCompiler::commandLine($args)], stdin: $input, stdout: $stdout, stderr: $stderr));
+        $status = (new NodeEngine($this->node))->run($this->bytes, new Command(['unwasm', ...NativeBuild::commandLine($args)], stdin: $input, stdout: $stdout, stderr: $stderr));
         rewind($stdout);
         rewind($stderr);
 
-        return NativeCompiler::output($status, (string) stream_get_contents($stdout), (string) stream_get_contents($stderr));
+        return NativeBuild::output($status, (string) stream_get_contents($stdout), (string) stream_get_contents($stderr));
     }
 
-    public function id(): string
+    public function version(): string
     {
-        return SourceId::of($this, $this->module, $this->node->workspace);
+        return BuildVersion::of($this, $this->module, $this->node->workspace);
     }
 }

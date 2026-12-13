@@ -27,19 +27,10 @@ use UnWasm\Runtime\Exception\Trap;
  * Calls the library build through its exports (see compiler/src/abi.rs),
  * wherever the instance runs.
  *
- * @internal for PhpLibCompiler, NodeLibCompiler and WasmtimeLibCompiler
+ * @internal for PhpLibBuild, NodeLibBuild and WasmtimeLibBuild
  */
 final class LibAbi
 {
-    /** The exported functions: name => [parameter types, result types]. */
-    public const FUNCTIONS = [
-        'unwasm_alloc' => [['i32'], ['i32']],
-        'unwasm_free' => [['i32', 'i32'], []],
-        'unwasm_run' => [['i32', 'i32', 'i32', 'i32'], ['i32']],
-        'unwasm_output_ptr' => [[], ['i32']],
-        'unwasm_output_len' => [[], ['i32']],
-    ];
-
     /**
      * @param list<string> $args
      *

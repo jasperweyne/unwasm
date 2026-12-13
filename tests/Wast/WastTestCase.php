@@ -25,11 +25,11 @@ use PHPUnit\Framework\TestCase;
 use UnWasm\Compiler\CompileException;
 use UnWasm\Runtime\Platform;
 use UnWasm\Runtime\Target;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 
 /**
  * Runs each .wast script of a directory (and its subdirectories) as one PHPUnit
- * test: the TestCompiler turns it into a script plan, which the Runner executes.
+ * test: the TestBuild turns it into a script plan, which the Runner executes.
  *
  * A concrete class names its scripts (scriptDir()), target and compiler
  * arguments; its short name, without "Test", keeps the namespaces of its plans
@@ -133,7 +133,7 @@ abstract class WastTestCase extends TestCase
     {
         $args = ['wast', '--namespace', self::namespace($name), '--target', static::TARGET, ...static::COMPILER_ARGS];
         try {
-            return TestCompiler::get()->file($args, (string) file_get_contents($wast));
+            return TestBuild::get()->file($args, (string) file_get_contents($wast));
         } catch (CompileException $e) {
             self::fail("compiling $name.wast failed: {$e->getMessage()}");
         }

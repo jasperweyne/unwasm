@@ -37,18 +37,11 @@ use UnWasm\Tests\Recorder;
 #[CoversClass(Thread::class)]
 final class SchedulerTest extends TestCase
 {
-    private int $limit;
-
-    protected function setUp(): void
-    {
-        $this->limit = CallStack::$limit;
-    }
-
     protected function tearDown(): void
     {
         Scheduler::reset();
         CallStack::$used = 0;
-        CallStack::$limit = $this->limit;
+        CallStack::$limit = 0;
     }
 
     public function testNotifyWakesTheLongestWaitingFirst(): void
@@ -154,10 +147,10 @@ final class SchedulerTest extends TestCase
         Scheduler::run();
     }
 
-    public function testThreadsHaveTheirOwnCallStackBudget(): void
+    public function testAThreadLooksAtTheMemoryInUseOnItsTurn(): void
     {
-        CallStack::$limit = 1000;
         CallStack::$used = 7;
+        CallStack::exceeded();
         $seen = new Recorder();
         $thread = Scheduler::spawn(static function () use ($seen): void {
             $seen->record(self::budget());
@@ -166,16 +159,12 @@ final class SchedulerTest extends TestCase
             $seen->record(self::budget());
         });
 
-        // the limit less what the others use
+        // the others' frames take the memory too: 0 looks at it first
         Scheduler::yield();
-        self::assertSame([[0, 993]], $seen->values());
-        self::assertSame([7, 900], self::budget());
-        CallStack::$used = 20;
+        self::assertSame([[0, 0]], $seen->values());
+        self::assertSame([7, 0], self::budget());
         Scheduler::join($thread);
-        self::assertSame([[0, 993], [100, 980]], $seen->values());
-
-        // without threads, the limit is the whole budget again
-        self::assertSame([20, 1000], self::budget());
+        self::assertSame([[0, 0], [100, 0]], $seen->values());
     }
 
     public function testSpinLetsTheOthersRun(): void

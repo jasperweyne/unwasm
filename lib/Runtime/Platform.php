@@ -100,8 +100,12 @@ final class Platform
         }
 
         $status = @opcache_get_status(false);
+        // with only the file cache (as bin/unwasm restarts), the status says
+        // disabled, as it reports the shared memory
+        $fileCacheOnly = filter_var(ini_get('opcache.file_cache_only'), \FILTER_VALIDATE_BOOL)
+            && filter_var(ini_get(\PHP_SAPI === 'cli' ? 'opcache.enable_cli' : 'opcache.enable'), \FILTER_VALIDATE_BOOL);
 
-        return is_array($status) && ($status['opcache_enabled'] ?? false) === true;
+        return is_array($status) && (($status['opcache_enabled'] ?? false) === true || $fileCacheOnly);
     }
 
     /**

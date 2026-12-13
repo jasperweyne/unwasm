@@ -111,7 +111,7 @@ final class UnWasmTest extends TestCase
         $engine = (new UnWasm('php', $options, workspace: Workspace::memory()))->engine();
 
         self::assertInstanceOf(PhpEngine::class, $engine);
-        self::assertSame($options, $engine->options);
+        self::assertSame($options, $engine->compiler->options);
     }
 
     public function testRunsInTheFirstAvailableOfAList(): void

@@ -26,12 +26,12 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
-use UnWasm\Compiler\NativeCompiler;
-use UnWasm\Compiler\PhpAppCompiler;
-use UnWasm\Compiler\PhpLibCompiler;
+use UnWasm\Compiler\Build\NativeBuild;
+use UnWasm\Compiler\Build\PhpAppBuild;
+use UnWasm\Compiler\Build\PhpLibBuild;
 use UnWasm\Console\OpcacheRestart;
 use UnWasm\Engine\Engine;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Tests\TestNode;
 use UnWasm\Tests\TestWasmtime;
 use UnWasm\Tests\Wabt;
@@ -48,10 +48,46 @@ final class CliTest extends TestCase
 
     public function testRunGivesTheModuleWhatFollowsIt(): void
     {
-        $process = $this->unwasm(['run', '--engine', 'wasmtime', '--no-download', '--env', 'A=b=c', self::FIXTURES.'/echo.wat', '--verbose', '-x'], 'in');
+        // unwasm's own options too: -V and -h would print its version and help
+        $process = $this->unwasm(['run', '--engine', 'wasmtime', '--no-download', '--env', 'A=b=c', self::FIXTURES.'/echo.wat', '--verbose', '-x', '-V', '-h', '-q'], 'in');
 
         self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-        self::assertSame('in'.self::FIXTURES."/echo.wat\0--verbose\0-x\0A=b=c\0", $process->getOutput());
+        self::assertSame('in'.self::FIXTURES."/echo.wat\0--verbose\0-x\0-V\0-h\0-q\0A=b=c\0", $process->getOutput());
+        self::assertSame('', $process->getErrorOutput(), 'not verbose');
+    }
+
+    public function testRunReportsTheEngineItChoseWhenVerbose(): void
+    {
+        $store = sys_get_temp_dir().'/unwasm-cli-test-'.bin2hex(random_bytes(4));
+        try {
+            $process = $this->unwasm(['run', '-v', '--engine', 'node,wasmtime', '--no-download', '--workspace', $store, self::FIXTURES.'/echo.wat'], 'in');
+        } finally {
+            (new Filesystem())->remove($store);
+        }
+
+        self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        self::assertSame('in'.self::FIXTURES."/echo.wat\0", $process->getOutput(), 'the log is on stderr');
+        self::assertStringContainsString('unwasm: running modules in Wasmtime (', $process->getErrorOutput());
+        self::assertStringContainsString('(not node: it takes the binary format only)', $process->getErrorOutput());
+        self::assertStringContainsString('unwasm: precompiling a module (', $process->getErrorOutput(), 'once, in a new workspace');
+    }
+
+    public function testCompileReportsWhetherAModuleWasCompiledBeforeWhenVerbose(): void
+    {
+        $this->needsNativeCompiler();
+        $store = sys_get_temp_dir().'/unwasm-cli-test-'.bin2hex(random_bytes(4));
+        try {
+            $process = $this->unwasm(['compile', '-v', '--workspace', $store, self::FIXTURES.'/basics.wat']);
+            self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+            self::assertStringContainsString("unwasm: workspace $store", $process->getErrorOutput());
+            self::assertMatchesRegularExpression('/unwasm: compiling \\S+ \\(\\d+ bytes of wasm\\) with NativeBuild\\n.*unwasm: compiled \\S+ in /s', $process->getErrorOutput(), 'before and after');
+
+            $process = $this->unwasm(['compile', '-v', '--workspace', $store, self::FIXTURES.'/basics.wat']);
+            self::assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+            self::assertStringContainsString(', compiled before, from the workspace', $process->getErrorOutput());
+        } finally {
+            (new Filesystem())->remove($store);
+        }
     }
 
     public function testRunExitsWithTheModulesStatus(): void
@@ -216,15 +252,15 @@ final class CliTest extends TestCase
      */
     private function needsSelfHostedCompiler(): void
     {
-        if (null === PhpLibCompiler::bundled() && null === PhpAppCompiler::bundled()) {
+        if (null === PhpLibBuild::bundled() && null === PhpAppBuild::bundled()) {
             self::markTestSkipped('self-hosted compiler not built: run `composer build:selfhost`');
         }
     }
 
     private function needsNativeCompiler(): void
     {
-        TestCompiler::get(); // brings the build up to date
-        if (null === NativeCompiler::find()) {
+        TestBuild::get(); // brings the build up to date
+        if (null === NativeBuild::find()) {
             self::markTestSkipped('the native compiler does not run here');
         }
     }

@@ -18,14 +18,16 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Compiler;
+namespace UnWasm\Compiler\Build;
 
+use UnWasm\Compiler\LibAbi;
+use UnWasm\Engine\Module;
 use UnWasm\Engine\Node\Node;
 use UnWasm\Engine\Node\NodeModuleInstance;
 use UnWasm\Workspace;
 
 /** The library build, in a Node.js process (NodeModuleInstance). */
-final class NodeLibCompiler implements Compiler
+final class NodeLibBuild implements CompilerBuild
 {
     private ?NodeModuleInstance $instance = null;
 
@@ -38,7 +40,7 @@ final class NodeLibCompiler implements Compiler
     /** The library build in var/selfhost/. */
     public static function defaultModule(): string
     {
-        return dirname(__DIR__, 2).'/var/selfhost/compiler-lib.wasm';
+        return dirname(__DIR__, 3).'/var/selfhost/compiler-lib.wasm';
     }
 
     /**
@@ -55,13 +57,16 @@ final class NodeLibCompiler implements Compiler
 
     public function run(array $args, string $input): string
     {
-        $this->instance ??= new NodeModuleInstance($this->node, (string) file_get_contents($this->module), LibAbi::FUNCTIONS);
+        if (null === $this->instance) {
+            $wasm = (string) file_get_contents($this->module);
+            $this->instance = new NodeModuleInstance($this->node, $wasm, Module::functions($wasm));
+        }
 
         return LibAbi::run($this->instance, $args, $input);
     }
 
-    public function id(): string
+    public function version(): string
     {
-        return SourceId::of($this, $this->module, $this->node->workspace);
+        return BuildVersion::of($this, $this->module, $this->node->workspace);
     }
 }

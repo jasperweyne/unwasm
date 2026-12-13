@@ -30,7 +30,7 @@ use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\Platform;
 use UnWasm\Runtime\Target;
 use UnWasm\Runtime\Threads\Scheduler;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Wasi\Limits;
 use UnWasm\Wasi\Wasi;
 use UnWasm\Wasi\WasiThreads;
@@ -151,7 +151,7 @@ final class WasiThreadsTest extends TestCase
 
     public function testOnlyModulesSpawningThreadsGetThem(): void
     {
-        $class = TestCompiler::get()->module('(module (import "env" "memory" (memory 1 1 shared)))', Target::Int32);
+        $class = TestBuild::get()->module('(module (import "env" "memory" (memory 1 1 shared)))', Target::Int32);
 
         self::assertFalse(WasiThreads::provide(new Linker(), $class));
     }
@@ -166,7 +166,7 @@ final class WasiThreadsTest extends TestCase
     {
         self::needs($target);
         $wat = null !== $file ? (string) file_get_contents($file) : '(module '.self::PRELUDE.$body.')';
-        $class = TestCompiler::get()->module($wat, $target);
+        $class = TestBuild::get()->module($wat, $target);
         $wasi = new Wasi();
         $linker = new Linker();
         $linker->register(Wasi::MODULE, $wasi);

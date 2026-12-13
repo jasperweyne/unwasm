@@ -36,9 +36,9 @@ use Symfony\Component\Filesystem\Filesystem;
  *   {@see Console\OpcacheRestart}). Without a directory, Node.js and Wasmtime
  *   are not used;
  * - values (values(), value()): the versions of Wasmtime and Node.js, the
- *   source ids of the compilers, a failed download of Wasmtime. In the
- *   directory (values/), else in the cache. They hold what is true of this host
- *   (versions by binary path), so a directory keeps them next to it;
+ *   versions of the compilers, a failed download of Wasmtime. In the directory
+ *   (values/), else in the cache. They hold what is true of this host (versions
+ *   by binary path), so a directory keeps them next to it;
  * - modules compiled to PHP, as classes (loadClass(), storeClass()): in the
  *   directory, a directory per class (code/<class>/) with its file and the
  *   files it loads, loaded with `require` so OPcache caches them; else in the
@@ -210,7 +210,7 @@ final class Workspace
      * Keeps the code declaring a class (a complete `<?php` file), and the files
      * it loads, next to it. Files are written once, atomically (concurrent
      * requests see either no file or a complete one), the class's last, and
-     * kept: the class names what they hold (PhpEngine names classes by the
+     * kept: the class names what they hold (Compiler names classes by the
      * module, the options and the compiler). Without a directory, all of them
      * load with the class.
      *

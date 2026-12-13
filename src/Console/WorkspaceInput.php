@@ -20,6 +20,8 @@ declare(strict_types=1);
 
 namespace UnWasm\Console;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -37,10 +39,13 @@ final class WorkspaceInput
         $command->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'the workspace directory: modules compiled to PHP (code/) and the file cache of OPcache (opcache/), Wasmtime and Node.js keep their files there (default: unwasm-<uid> in the system temporary directory, else var/work-<uid> in the package, else memory when neither can be written)');
     }
 
-    public static function read(InputInterface $input): Workspace
+    /** The workspace, which $logger is told of. */
+    public static function read(InputInterface $input, LoggerInterface $logger = new NullLogger()): Workspace
     {
         $directory = $input->getOption('workspace');
+        $workspace = new Workspace(is_string($directory) ? $directory : null);
+        $logger->info('unwasm: workspace {path}', ['path' => $workspace->path ?? 'in memory (no directory could be written)']);
 
-        return new Workspace(is_string($directory) ? $directory : null);
+        return $workspace;
     }
 }

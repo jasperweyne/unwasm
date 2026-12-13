@@ -21,13 +21,13 @@ declare(strict_types=1);
 namespace UnWasm\Tests\Integration;
 
 use PHPUnit\Framework\TestCase;
-use UnWasm\Compiler\NativeCompiler;
-use UnWasm\Compiler\NodeAppCompiler;
-use UnWasm\Compiler\NodeLibCompiler;
-use UnWasm\Compiler\PhpAppCompiler;
-use UnWasm\Compiler\PhpLibCompiler;
-use UnWasm\Compiler\WasmtimeAppCompiler;
-use UnWasm\Compiler\WasmtimeLibCompiler;
+use UnWasm\Compiler\Build\NativeBuild;
+use UnWasm\Compiler\Build\NodeAppBuild;
+use UnWasm\Compiler\Build\NodeLibBuild;
+use UnWasm\Compiler\Build\PhpAppBuild;
+use UnWasm\Compiler\Build\PhpLibBuild;
+use UnWasm\Compiler\Build\WasmtimeAppBuild;
+use UnWasm\Compiler\Build\WasmtimeLibBuild;
 use UnWasm\Engine\AutoEngine;
 use UnWasm\Engine\Node\Node;
 use UnWasm\Engine\PhpEngine;
@@ -43,7 +43,7 @@ final class WithoutDirectoryTest extends TestCase
 {
     public function testRunsModulesInPhp(): void
     {
-        if (null === PhpLibCompiler::bundled(workspace: Workspace::memory()) && null === PhpAppCompiler::bundled(workspace: Workspace::memory())) {
+        if (null === PhpLibBuild::bundled(workspace: Workspace::memory()) && null === PhpAppBuild::bundled(workspace: Workspace::memory())) {
             self::markTestSkipped('no self-hosted compiler (composer build:selfhost)');
         }
         $stdout = fopen('php://memory', 'w+') ?: throw new \RuntimeException('no memory stream');
@@ -60,7 +60,7 @@ final class WithoutDirectoryTest extends TestCase
     {
         self::assertNull(Wasmtime::find(Workspace::memory()));
         self::assertNull(Node::find(Workspace::memory()));
-        self::assertNull(WasmtimeLibCompiler::find(Workspace::memory()) ?? WasmtimeAppCompiler::find(Workspace::memory()) ?? NodeLibCompiler::find(Workspace::memory()) ?? NodeAppCompiler::find(Workspace::memory()));
+        self::assertNull(WasmtimeLibBuild::find(Workspace::memory()) ?? WasmtimeAppBuild::find(Workspace::memory()) ?? NodeLibBuild::find(Workspace::memory()) ?? NodeAppBuild::find(Workspace::memory()));
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('no engine available: node: the workspace has no directory; wasmtime: the workspace has no directory');
@@ -69,9 +69,9 @@ final class WithoutDirectoryTest extends TestCase
 
     public function testCompilesWithTheNativeCompiler(): void
     {
-        $compiler = NativeCompiler::find(Workspace::memory()) ?? self::markTestSkipped('no native compiler');
+        $compiler = NativeBuild::find(Workspace::memory()) ?? self::markTestSkipped('no native compiler');
 
-        self::assertStringStartsWith('unwasm ', $compiler->id());
+        self::assertStringStartsWith('unwasm ', $compiler->version());
         self::assertStringContainsString('class M', $compiler->run(['compile', '--class', 'M'], '(module)'));
     }
 }

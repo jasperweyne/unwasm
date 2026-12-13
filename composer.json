@@ -122,7 +122,7 @@
     "scripts-descriptions": {
         "build": "Build the native compiler (the tests build it themselves)",
         "build:wasm": "Build the compiler as wasm32 modules: the library build target/compiler.wasm (production, also var/selfhost/compiler-lib.wasm for Wasmtime) and target/compiler-wast.wasm (with .wast support, for testing), and the WASI build var/selfhost/compiler-wasi.wasm (for Wasmtime)",
-        "build:selfhost": "Build the self-hosted compiler into var/selfhost/: the library build transpiled to PHP (compiler-int*/, PhpLibCompiler), the WASI build transpiled to PHP (compiler-wasi-*/, PhpAppCompiler), and the testing builds with .wast support (compiler-wast-*/)",
+        "build:selfhost": "Build the self-hosted compiler into var/selfhost/: the library build transpiled to PHP (compiler-int*/, PhpLibBuild), the WASI build transpiled to PHP (compiler-wasi-*/, PhpAppBuild), and the testing builds with .wast support (compiler-wast-*/)",
         "test:spec": "Run the WebAssembly spec testsuite",
         "test:32bit": "Run the tests on 32-bit PHP in Docker, with what the host compiled into var/tests (run the Int32 tests on the host first)",
         "docs": "Open the compiler's documentation, private items included",

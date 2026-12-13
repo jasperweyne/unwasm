@@ -23,12 +23,12 @@ namespace UnWasm\Tests\SelfHost;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use UnWasm\Compiler\Build\PhpAppBuild;
+use UnWasm\Compiler\Build\PhpLibBuild;
 use UnWasm\Compiler\CompileException;
-use UnWasm\Compiler\PhpAppCompiler;
-use UnWasm\Compiler\PhpLibCompiler;
 use UnWasm\Runtime\Platform;
 use UnWasm\Runtime\Target;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 
 /**
  * The self-hosted compiler (compiler.wasm transpiled to PHP, built with
@@ -39,7 +39,7 @@ use UnWasm\Tests\TestCompiler;
  */
 final class SelfHostTest extends TestCase
 {
-    /** @var array<string, PhpLibCompiler|PhpAppCompiler> */
+    /** @var array<string, PhpLibBuild|PhpAppBuild> */
     private static array $compilers = [];
 
     /**
@@ -74,7 +74,7 @@ final class SelfHostTest extends TestCase
         yield 'invalid module, app build' => ['app-int64', ['compile'], '(module (func (result i32)))'];
         yield 'br_table.wast, app build' => ['app-int64', ['wast', '--namespace', 'T\\br_table'], self::read("$spec/br_table.wast")];
         yield 'module, int32 app build' => ['app-int32', ['compile', '--class', 'Ns\\Mod'], $module];
-        // the source id, which keys what they compile (Compiler::id())
+        // the version, which keys what they compile (CompilerBuild::version())
         foreach (['int64', 'int32', 'wast-int64', 'app-int64'] as $build) {
             yield "version, $build" => [$build, ['version'], ''];
         }
@@ -90,7 +90,7 @@ final class SelfHostTest extends TestCase
     #[DataProvider('requests')]
     public function testMatchesTheNativeCompiler(string $build, array $args, string $input): void
     {
-        self::assertSame(TestCompiler::outcome(TestCompiler::get(), $args, $input), TestCompiler::outcome(self::compiler($build), $args, $input));
+        self::assertSame(TestBuild::outcome(TestBuild::get(), $args, $input), TestBuild::outcome(self::compiler($build), $args, $input));
     }
 
     public function testProductionBuildsHaveNoWastSupport(): void
@@ -116,7 +116,7 @@ final class SelfHostTest extends TestCase
         // the flags of `composer build:selfhost`
         $args = ['compile', '--class', 'UnWasm\\SelfHosted\\Int64\\Compiler', '--target', 'int64', '--fast', 'i32,f32', '--no-bounds-checks'];
         $stage2 = $compiler->run($args, (string) file_get_contents($wasm));
-        // stage 1's files, as the compiler gives them (see Compiler::run())
+        // stage 1's files, as the compiler gives them (see CompilerBuild::run())
         $files = glob(dirname($compiler->file).'/*.php') ?: [];
         natsort($files); // Compiler.php, CompilerChunk0.php, ..., CompilerChunk10.php
         $stage1 = '';
@@ -131,7 +131,7 @@ final class SelfHostTest extends TestCase
      * A library build ("int64", "int32"), its testing build ("wast-int64", ...)
      * or the WASI build ("app-int64", ...).
      */
-    private static function compiler(string $build): PhpLibCompiler|PhpAppCompiler
+    private static function compiler(string $build): PhpLibBuild|PhpAppBuild
     {
         [$kind, $target] = str_contains($build, '-') ? explode('-', $build, 2) : ['', $build];
         $target = Target::from($target);
@@ -145,18 +145,18 @@ final class SelfHostTest extends TestCase
 
         return self::$compilers[$build] ??= match ($kind) {
             'wast' => self::testingBuild($target),
-            'app' => PhpAppCompiler::bundled($target),
-            default => PhpLibCompiler::bundled($target),
+            'app' => PhpAppBuild::bundled($target),
+            default => PhpLibBuild::bundled($target),
         }
         ?? self::markTestSkipped('self-hosted compiler not built: run `composer build:selfhost`');
     }
 
     /** The build with `.wast` support for a target, from var/selfhost. */
-    private static function testingBuild(Target $target): ?PhpLibCompiler
+    private static function testingBuild(Target $target): ?PhpLibBuild
     {
         $file = dirname(__DIR__, 2)."/var/selfhost/compiler-wast-{$target->value}/Compiler.php";
         $class = 'UnWasm\\SelfHosted\\Wast\\'.ucfirst($target->value).'\\Compiler';
 
-        return is_file($file) ? new PhpLibCompiler($file, $class) : null;
+        return is_file($file) ? new PhpLibBuild($file, $class) : null;
     }
 }

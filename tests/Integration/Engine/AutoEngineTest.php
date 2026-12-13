@@ -34,7 +34,7 @@ use UnWasm\Engine\NodeEngine;
 use UnWasm\Engine\PhpEngine;
 use UnWasm\Engine\Wasmtime\Wasmtime;
 use UnWasm\Engine\WasmtimeEngine;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Tests\TestWasmtime;
 use UnWasm\Tests\TestWorkspace;
 use UnWasm\Tests\Wabt;
@@ -74,7 +74,7 @@ final class AutoEngineTest extends TestCase
     {
         $this->skipWhereWasmtimeIsElsewhere();
 
-        $engine = (new AutoEngine(['wasmtime', TestCompiler::get()->phpEngine()], workspace: new Workspace($this->directory)))->engine();
+        $engine = (new AutoEngine(['wasmtime', TestBuild::get()->phpEngine()], workspace: new Workspace($this->directory)))->engine();
 
         self::assertInstanceOf(PhpEngine::class, $engine);
     }
@@ -92,7 +92,7 @@ final class AutoEngineTest extends TestCase
         $client = $this->createMock(ClientInterface::class);
         $client->expects(self::once())->method('sendRequest')
             ->willThrowException(new class('offline') extends \RuntimeException implements ClientExceptionInterface {});
-        $engine = fn (): AutoEngine => new AutoEngine(['wasmtime', TestCompiler::get()->phpEngine()], client: $client, requests: $requests, workspace: new Workspace($this->directory));
+        $engine = fn (): AutoEngine => new AutoEngine(['wasmtime', TestBuild::get()->phpEngine()], client: $client, requests: $requests, workspace: new Workspace($this->directory));
 
         $picked = [$engine()->engine(), $engine()->engine()];
 
@@ -104,7 +104,7 @@ final class AutoEngineTest extends TestCase
         if (null === Node::find()) {
             self::markTestSkipped(sprintf('no Node.js %d or newer', Node::MINIMUM_VERSION));
         }
-        $php = TestCompiler::get()->phpEngine();
+        $php = TestBuild::get()->phpEngine();
         $engine = new AutoEngine(['node', $php]);
 
         self::assertInstanceOf(NodeEngine::class, $engine->engine());
@@ -114,7 +114,7 @@ final class AutoEngineTest extends TestCase
 
     public function testTakesNoNodeOrWasmtimeForThreads(): void
     {
-        $php = TestCompiler::get()->phpEngine();
+        $php = TestBuild::get()->phpEngine();
         $engines = [new WasmtimeEngine(TestWasmtime::get()), $php];
         if (null !== ($node = Node::find())) {
             array_unshift($engines, new NodeEngine($node));

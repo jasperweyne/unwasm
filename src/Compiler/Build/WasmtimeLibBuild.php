@@ -18,15 +18,20 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Compiler;
+namespace UnWasm\Compiler\Build;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use UnWasm\Compiler\LibAbi;
+use UnWasm\Engine\Module;
 use UnWasm\Engine\Wasmtime\Wasmtime;
+use UnWasm\Engine\Wasmtime\WasmtimeModuleInstance;
 use UnWasm\Workspace;
 
-/** The WASI build, run by Wasmtime. */
-final class WasmtimeAppCompiler implements Compiler
+/** The library build, in a Wasmtime process (WasmtimeModuleInstance). */
+final class WasmtimeLibBuild implements CompilerBuild
 {
-    private ?string $bytes = null;
+    private ?WasmtimeModuleInstance $instance = null;
 
     public function __construct(
         private readonly Wasmtime $wasmtime,
@@ -34,40 +39,36 @@ final class WasmtimeAppCompiler implements Compiler
     ) {
     }
 
-    /** The WASI build in var/selfhost/. */
+    /** The library build in var/selfhost/. */
     public static function defaultModule(): string
     {
-        return dirname(__DIR__, 2).'/var/selfhost/compiler-wasi.wasm';
+        return dirname(__DIR__, 3).'/var/selfhost/compiler-lib.wasm';
     }
 
     /**
-     * The WASI build run by a Wasmtime that is already there (see
+     * The library build in a Wasmtime that is already there (see
      * Wasmtime::find()); null when either is missing.
      */
-    public static function find(Workspace $workspace = new Workspace()): ?self
+    public static function find(Workspace $workspace = new Workspace(), LoggerInterface $logger = new NullLogger()): ?self
     {
         $module = self::defaultModule();
-        $wasmtime = is_file($module) ? Wasmtime::find($workspace) : null;
+        $wasmtime = is_file($module) ? Wasmtime::find($workspace, logger: $logger) : null;
 
         return null !== $wasmtime ? new self($wasmtime, $module) : null;
     }
 
     public function run(array $args, string $input): string
     {
-        $process = $this->wasmtime->run($this->module(), [], NativeCompiler::commandLine($args));
-        $process->setInput($input);
-        $status = $process->run();
+        if (null === $this->instance) {
+            $wasm = (string) file_get_contents($this->module);
+            $this->instance = new WasmtimeModuleInstance($this->wasmtime, $wasm, Module::functions($wasm));
+        }
 
-        return NativeCompiler::output($status, $process->getOutput(), $process->getErrorOutput());
+        return LibAbi::run($this->instance, $args, $input);
     }
 
-    public function id(): string
+    public function version(): string
     {
-        return SourceId::of($this, $this->module, $this->wasmtime->workspace);
-    }
-
-    private function module(): string
-    {
-        return $this->bytes ??= (string) file_get_contents($this->module);
+        return BuildVersion::of($this, $this->module, $this->wasmtime->workspace);
     }
 }

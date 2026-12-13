@@ -18,16 +18,17 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Compiler;
+namespace UnWasm\Compiler\Build;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use UnWasm\Engine\Wasmtime\Wasmtime;
-use UnWasm\Engine\Wasmtime\WasmtimeModuleInstance;
 use UnWasm\Workspace;
 
-/** The library build, in a Wasmtime process (WasmtimeModuleInstance). */
-final class WasmtimeLibCompiler implements Compiler
+/** The WASI build, run by Wasmtime. */
+final class WasmtimeAppBuild implements CompilerBuild
 {
-    private ?WasmtimeModuleInstance $instance = null;
+    private ?string $bytes = null;
 
     public function __construct(
         private readonly Wasmtime $wasmtime,
@@ -35,33 +36,40 @@ final class WasmtimeLibCompiler implements Compiler
     ) {
     }
 
-    /** The library build in var/selfhost/. */
+    /** The WASI build in var/selfhost/. */
     public static function defaultModule(): string
     {
-        return dirname(__DIR__, 2).'/var/selfhost/compiler-lib.wasm';
+        return dirname(__DIR__, 3).'/var/selfhost/compiler-wasi.wasm';
     }
 
     /**
-     * The library build in a Wasmtime that is already there (see
+     * The WASI build run by a Wasmtime that is already there (see
      * Wasmtime::find()); null when either is missing.
      */
-    public static function find(Workspace $workspace = new Workspace()): ?self
+    public static function find(Workspace $workspace = new Workspace(), LoggerInterface $logger = new NullLogger()): ?self
     {
         $module = self::defaultModule();
-        $wasmtime = is_file($module) ? Wasmtime::find($workspace) : null;
+        $wasmtime = is_file($module) ? Wasmtime::find($workspace, logger: $logger) : null;
 
         return null !== $wasmtime ? new self($wasmtime, $module) : null;
     }
 
     public function run(array $args, string $input): string
     {
-        $this->instance ??= new WasmtimeModuleInstance($this->wasmtime, (string) file_get_contents($this->module), LibAbi::FUNCTIONS);
+        $process = $this->wasmtime->run($this->module(), [], NativeBuild::commandLine($args));
+        $process->setInput($input);
+        $status = $process->run();
 
-        return LibAbi::run($this->instance, $args, $input);
+        return NativeBuild::output($status, $process->getOutput(), $process->getErrorOutput());
     }
 
-    public function id(): string
+    public function version(): string
     {
-        return SourceId::of($this, $this->module, $this->wasmtime->workspace);
+        return BuildVersion::of($this, $this->module, $this->wasmtime->workspace);
+    }
+
+    private function module(): string
+    {
+        return $this->bytes ??= (string) file_get_contents($this->module);
     }
 }

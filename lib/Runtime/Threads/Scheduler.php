@@ -41,9 +41,9 @@ use UnWasm\Runtime\Extern\Memory;
  * loads in a loop) lets the others run, which may set it.
  *
  * Each thread has its own call stack budget in use (CallStack::$used, which
- * host entry points restore), swapped when threads switch. The limit stays
- * shared: while threads exist, a thread's limit is the limit less what the
- * others use, as all their frames take memory at once.
+ * host entry points restore), swapped when threads switch. The memory they take
+ * is shared: a thread that gets its turn looks at the memory in use before its
+ * stack grows (CallStack::$limit is 0), as the others' frames take it too.
  *
  * The state is static: one set of threads per process (or request), like the
  * threads of a native process.
@@ -67,9 +67,6 @@ final class Scheduler
     /** @var array<string, list<Thread>> the waiting threads by address, in order of arrival */
     private static array $queues = [];
 
-    /** The call stack limit to share while threads exist. */
-    private static ?int $limit = null;
-
     /**
      * A new thread, which runs $entry when the main thread first drives the
      * threads.
@@ -78,7 +75,6 @@ final class Scheduler
     {
         $thread = new Thread(new \Fiber($entry));
         self::$threads[] = $thread;
-        self::$limit ??= CallStack::limit();
 
         return $thread;
     }
@@ -186,10 +182,6 @@ final class Scheduler
         self::$current = null;
         self::$main = null;
         self::$spins = 0;
-        if (null !== self::$limit) {
-            CallStack::$limit = self::$limit;
-            self::$limit = null;
-        }
         CallStack::$used = $used;
     }
 
@@ -240,7 +232,7 @@ final class Scheduler
         assert(null !== $fiber);
         $main->used = CallStack::$used;
         CallStack::$used = $thread->used;
-        CallStack::$limit = self::limit($thread);
+        CallStack::$limit = 0;
         self::$current = $thread;
         try {
             $fiber->isStarted() ? $fiber->resume() : $fiber->start();
@@ -248,30 +240,11 @@ final class Scheduler
             self::$current = null;
             $thread->used = CallStack::$used;
             CallStack::$used = $main->used;
+            CallStack::$limit = 0;
         }
         if ($fiber->isTerminated()) {
             self::$threads = array_values(array_filter(self::$threads, static fn (Thread $t): bool => $t !== $thread));
         }
-        if ([] === self::$threads && null !== self::$limit) {
-            CallStack::$limit = self::$limit;
-            self::$limit = null;
-        } else {
-            CallStack::$limit = self::limit($main);
-        }
-    }
-
-    /** The call stack limit of $thread: the shared one less the others' use. */
-    private static function limit(Thread $thread): int
-    {
-        $others = 0;
-        foreach ([self::$main, ...self::$threads] as $t) {
-            if (null !== $t && $t !== $thread) {
-                $others += $t->used;
-            }
-        }
-
-        // not 0, which takes the default (see CallStack::exceeded())
-        return max(1, (self::$limit ?? 0) - $others);
     }
 
     /** Ends the waits whose timeout has passed; whether there were any. */

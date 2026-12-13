@@ -252,6 +252,6 @@ abstract class CompiledModule implements Instance
     /** Copies a data segment into memory (bounds already checked). */
     protected static function writeData(Memory $memory, int $offset, string $data): void
     {
-        $memory->bytes = substr_replace($memory->bytes, $data, $offset, strlen($data));
+        $memory->store($offset, $data);
     }
 }

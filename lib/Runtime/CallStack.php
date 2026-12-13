@@ -33,25 +33,30 @@ use UnWasm\Runtime\Exception\Trap;
  *
  * The compiler decides both at compile time: which functions may recurse
  * (compiler/src/module/recursion.rs) and what a frame costs (frame_cost() in
- * compiler/src/func.rs).
+ * compiler/src/func.rs). That cost is the frame without OPcache, whose
+ * optimizer may shrink it a thousandfold (a large function's temporaries share
+ * slots), so $used counts no less than the frames take either way, often far
+ * more. The limit is therefore no measure of the stack itself, but of when to
+ * look at the memory in use: the budget traps only when that is short.
+ *
+ * As a limit outlives the stack it was set at (the stack may unwind, then grow
+ * again through other frames), it counts from no stack at all: the slots the
+ * memory left could hold, were every slot to take the most it can. That is
+ * 48 bytes: 16, which the VM stack's pages may take up to about 2.7 times over
+ * (a frame just over 768 KiB gets a page of 1 MiB, alone in its 2 MiB chunk).
+ * Deep recursion so looks again each time its stack takes part of what is left,
+ * and traps once the limit no longer passes it.
  */
 final class CallStack
 {
-    private const SLOT_BYTES = 16;
+    /** The most a slot takes (see the class). */
+    private const SLOT_BYTES = 48;
 
     /**
-     * The share of memory_limit the budget may use, as a divisor. Functions on
-     * no cycle of the call graph are not charged (they are on the stack at most
-     * once), so their frames need the headroom left; that holds for realistic
-     * modules, but is not computed.
+     * The memory_limit assumed when it is unlimited (as `unwasm run` sets it):
+     * recursion that never ends still traps.
      */
-    private const MEMORY_SHARE = 4;
-
-    /**
-     * The memory_limit assumed when it is unlimited: PHP's default, as an
-     * unlimited setting gives no measure of what the host can afford.
-     */
-    private const DEFAULT_MEMORY_LIMIT = 128 << 20;
+    private const UNLIMITED = 1 << 30;
 
     /**
      * Slots in use. Untyped, as both are: every checked call updates it, and
@@ -62,45 +67,40 @@ final class CallStack
     public static $used = 0;
 
     /**
-     * Slots at which "call stack exhausted" is trapped. Hosts may set it; 0
-     * (the initial value) takes the default on first use: a quarter of
-     * memory_limit (see {@see self::defaultLimit()}).
+     * Slots at which generated code calls {@see self::exceeded()}: where the
+     * budget next looks at the memory in use (0, the initial value: at the
+     * next checked call).
      *
      * @var int
      */
     public static $limit = 0;
 
     /**
-     * Called by generated code when $used passes $limit: takes the default
-     * limit if none is set yet, and traps when it is still passed.
+     * Called by generated code when $used passes $limit: traps when the
+     * memory left no longer holds $used slots; otherwise moves the limit to
+     * the slots it holds (see the class).
      */
     public static function exceeded(): void
     {
-        if (0 === self::$limit) {
-            self::$limit = self::limit();
-            if (self::$used <= self::$limit) {
-                return;
-            }
+        $limit = intdiv(self::headroom(), self::SLOT_BYTES);
+        if ($limit <= self::$used && gc_mem_caches() > 0) {
+            $limit = intdiv(self::headroom(), self::SLOT_BYTES);
         }
-        throw Trap::callStackExhausted();
-    }
-
-    /** The limit in effect: $limit, or the default while it is 0. */
-    public static function limit(): int
-    {
-        return 0 !== self::$limit ? self::$limit : self::defaultLimit(Platform::memoryLimit());
+        if ($limit <= self::$used) {
+            throw Trap::callStackExhausted();
+        }
+        self::$limit = $limit;
     }
 
     /**
-     * The default limit: a quarter of memory_limit, in slots.
-     *
-     * @param int $memoryLimit memory_limit in bytes, -1 when unlimited (see
-     *                         {@see Platform::memoryLimit()})
+     * The bytes the call stack may still take: three quarters of memory_limit
+     * (1 GiB when unlimited), the rest left for what runs after it, less the
+     * memory PHP has taken (with the chunks it keeps for reuse).
      */
-    public static function defaultLimit(int $memoryLimit): int
+    public static function headroom(): int
     {
-        $memory = $memoryLimit < 0 ? self::DEFAULT_MEMORY_LIMIT : $memoryLimit;
+        $memoryLimit = Platform::memoryLimit();
 
-        return intdiv(intdiv($memory, self::MEMORY_SHARE), self::SLOT_BYTES);
+        return intdiv($memoryLimit < 0 ? self::UNLIMITED : $memoryLimit, 4) * 3 - memory_get_usage(true);
     }
 }

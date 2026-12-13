@@ -18,28 +18,28 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Tests\Integration;
+namespace UnWasm\Tests\Integration\Build;
 
 use PHPUnit\Framework\Attributes\CoversClass;
-use UnWasm\Compiler\Compiler;
+use UnWasm\Compiler\Build\CompilerBuild;
+use UnWasm\Compiler\Build\WasmtimeAppBuild;
+use UnWasm\Compiler\Build\WasmtimeLibBuild;
 use UnWasm\Compiler\LibAbi;
-use UnWasm\Compiler\WasmtimeAppCompiler;
-use UnWasm\Compiler\WasmtimeLibCompiler;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Tests\TestWasmtime;
 
 /**
  * The compiler's builds in Wasmtime produce what the native compiler produces.
  */
-#[CoversClass(WasmtimeAppCompiler::class)]
-#[CoversClass(WasmtimeLibCompiler::class)]
+#[CoversClass(WasmtimeAppBuild::class)]
+#[CoversClass(WasmtimeLibBuild::class)]
 #[CoversClass(LibAbi::class)]
-final class WasmtimeCompilerTest extends RuntimeCompilerTestCase
+final class WasmtimeBuildTest extends RuntimeBuildTestCase
 {
-    protected static function compiler(string $build): Compiler
+    protected static function compiler(string $build): CompilerBuild
     {
         return 'lib' === $build
-            ? new WasmtimeLibCompiler(TestWasmtime::get(), TestCompiler::libModule())
-            : new WasmtimeAppCompiler(TestWasmtime::get(), TestCompiler::wasiModule());
+            ? new WasmtimeLibBuild(TestWasmtime::get(), TestBuild::libModule())
+            : new WasmtimeAppBuild(TestWasmtime::get(), TestBuild::wasiModule());
     }
 }

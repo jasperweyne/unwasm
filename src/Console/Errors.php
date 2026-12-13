@@ -20,12 +20,33 @@ declare(strict_types=1);
 
 namespace UnWasm\Console;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
+use Symfony\Component\Console\Logger\ConsoleLogger;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+
 /**
  * Errors as the native binary reports them: `unwasm: message` on stderr,
- * status 1.
+ * status 1; and what the command logs, on stderr too.
  */
 final class Errors
 {
+    /**
+     * The log: warnings always; with -v, what the command decides (the engine,
+     * whether a module was compiled before, the compiler, ...); with -vv, debug
+     * messages. On stderr, as stdout is the module's.
+     */
+    public static function logger(OutputInterface $output): LoggerInterface
+    {
+        $stderr = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+
+        return new ConsoleLogger($stderr, [
+            LogLevel::INFO => OutputInterface::VERBOSITY_VERBOSE,
+            LogLevel::DEBUG => OutputInterface::VERBOSITY_VERY_VERBOSE,
+        ]);
+    }
+
     public static function report(string $message): int
     {
         fwrite(\STDERR, "unwasm: $message\n");

@@ -18,19 +18,20 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Compiler;
+namespace UnWasm\Compiler\Build;
 
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
+use UnWasm\Compiler\CompileException;
 use UnWasm\Workspace;
 
 /** Runs the native `unwasm` binary (`cargo build --release`). */
-final class NativeCompiler implements Compiler
+final class NativeBuild implements CompilerBuild
 {
     /** @var array<string, bool> path => whether it runs */
     private static array $runs = [];
 
-    /** @param Workspace $workspace keeps its source id (see {@see SourceId}) */
+    /** @param Workspace $workspace keeps its version (see {@see BuildVersion}) */
     public function __construct(
         public readonly string $path,
         private readonly Workspace $workspace = new Workspace(),
@@ -47,7 +48,7 @@ final class NativeCompiler implements Compiler
         if (!function_exists('proc_open')) {
             return null;
         }
-        $root = dirname(__DIR__, 2);
+        $root = dirname(__DIR__, 3);
         $candidates = [
             getenv('UNWASM_COMPILER') ?: null,
             "$root/target/release/unwasm",
@@ -71,9 +72,9 @@ final class NativeCompiler implements Compiler
         return self::output($status, $process->getOutput(), $process->getErrorOutput());
     }
 
-    public function id(): string
+    public function version(): string
     {
-        return SourceId::of($this, $this->path, $this->workspace);
+        return BuildVersion::of($this, $this->path, $this->workspace);
     }
 
     /**

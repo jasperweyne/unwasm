@@ -142,7 +142,10 @@ final class AutoEngine implements Engine
                 $missing[] = ($found instanceof NodeEngine ? 'node' : 'wasmtime').': it runs no wasi-threads modules';
             } else {
                 if ($found !== $this->picked) {
-                    $this->logger->info('unwasm: running modules in {engine}', ['engine' => $found::class]);
+                    $this->logger->info('unwasm: running modules in {engine}{skipped}', [
+                        'engine' => self::name($found),
+                        'skipped' => [] === $missing ? '' : ' (not '.implode('; ', $missing).')',
+                    ]);
                     $this->picked = $found;
                 }
 
@@ -151,6 +154,17 @@ final class AutoEngine implements Engine
         }
 
         throw new \RuntimeException('no engine available: '.implode('; ', $missing));
+    }
+
+    /** An engine as the log names it. */
+    private static function name(Engine $engine): string
+    {
+        return match (true) {
+            $engine instanceof NodeEngine => "Node.js ({$engine->node->path})",
+            $engine instanceof WasmtimeEngine => "Wasmtime ({$engine->wasmtime->path})",
+            $engine instanceof PhpEngine => 'PHP',
+            default => $engine::class,
+        };
     }
 
     /** An engine of the list, or why it is not available. */
@@ -178,7 +192,7 @@ final class AutoEngine implements Engine
     /** Wasmtime, found or installed; else why not. */
     private function wasmtime(): Wasmtime|string
     {
-        $found = Wasmtime::find($this->workspace);
+        $found = Wasmtime::find($this->workspace, logger: $this->logger);
         if (null !== $found) {
             return $found;
         }
@@ -189,7 +203,7 @@ final class AutoEngine implements Engine
             return 'its download failed less than a day ago';
         }
         try {
-            return Wasmtime::install($this->client, $this->requests, $this->workspace);
+            return Wasmtime::install($this->client, $this->requests, $this->workspace, logger: $this->logger);
         } catch (\RuntimeException $e) {
             $this->workspace->values()->set(self::DOWNLOAD_FAILED, true, self::RETRY_AFTER);
             $this->logger->warning('unwasm: cannot install Wasmtime, not trying again for a day: {message}', ['message' => $e->getMessage(), 'exception' => $e]);

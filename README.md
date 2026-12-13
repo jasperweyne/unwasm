@@ -47,6 +47,25 @@ Run JavaScript with [QuickJS](https://github.com/quickjs-ng/quickjs):
 vendor/bin/unwasm run https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/qjs-wasi.wasm -e 'console.log([2, 3, 7].reduce((a, b) => a * b))'
 ```
 
+Run Python with the [WebAssembly Language Runtimes](https://github.com/vmware-labs/webassembly-language-runtimes)
+build of CPython, which has the standard library built in:
+
+```bash
+vendor/bin/unwasm run https://github.com/vmware-labs/webassembly-language-runtimes/releases/download/python%2F3.12.0%2B20231211-040d5a6/python-3.12.0.wasm -c 'import sys, json; print(json.dumps({"python": sys.version.split()[0], "platform": sys.platform}))'
+```
+
+Run Ruby (from the same project):
+
+```bash
+vendor/bin/unwasm run https://github.com/vmware-labs/webassembly-language-runtimes/releases/download/ruby%2F3.2.2%2B20230714-11be424/ruby-3.2.2.wasm -e 'puts "Hello from Ruby #{RUBY_VERSION}"'
+```
+
+Run PHP, sandboxed in WebAssembly:
+
+```bash
+echo '<?php echo "Hello from PHP ", PHP_VERSION, "\n";' | vendor/bin/unwasm run https://github.com/vmware-labs/webassembly-language-runtimes/releases/download/php%2F8.2.6%2B20230714-11be424/php-cgi-8.2.6-slim.wasm -q
+```
+
 Capture a frame from a video with [FFmpeg](https://github.com/yamt/FFmpeg-WASI):
 
 ```bash
@@ -192,14 +211,16 @@ Classes compiled for the default `int64` target need 64-bit PHP; compile with
 `--target int32` for code that runs on 32-bit PHP as well.
 
 ## Known caveats
-* Deep recursion is bounded by a call stack budget and traps; PHP's own stack
-  overflow cannot be caught, so the budget is conservative.
+* Deep recursion traps ("call stack exhausted") before the stack could take more
+  than three quarters of `memory_limit` (or 1 GiB when unlimited), as PHP's own
+  stack overflow cannot be caught. Frames count at their size without OPcache,
+  so the stack may get less than that.
 * Transpiled code is slower than native WebAssembly by orders of magnitude.
-* Compiling in PHP (the `php` engine) loads the compiler compiled to PHP,
-  which takes about 100 MB, and more for large modules (about 200 MB for a
-  2 MB module): raise `memory_limit` for those, or compile the modules ahead of
-  time with `unwasm compile`, which uses a faster compiler where there is one.
-  Large modules also take minutes to compile in PHP, longer than a web
+* The `php` engine compiles with the fastest compiler there is. Where that is
+  the compiler compiled to PHP, it takes about 100 MB, and more for large
+  modules (about 200 MB for a 2 MB module): raise `memory_limit` for those, or
+  compile the modules ahead of time with `unwasm compile` where a faster one
+  runs. Large modules also take minutes to compile in PHP, longer than a web
   request may run: compile them ahead of time.
 * A module gets only the standard streams you pass (`unwasm run` passes the
   process's): without them, it has no stdin and its output is discarded.

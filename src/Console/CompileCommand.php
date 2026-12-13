@@ -27,15 +27,6 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use UnWasm\Compiler\Compiler;
-use UnWasm\Compiler\NativeCompiler;
-use UnWasm\Compiler\NodeAppCompiler;
-use UnWasm\Compiler\NodeLibCompiler;
-use UnWasm\Compiler\PhpAppCompiler;
-use UnWasm\Compiler\PhpLibCompiler;
-use UnWasm\Compiler\WasmtimeAppCompiler;
-use UnWasm\Compiler\WasmtimeLibCompiler;
-use UnWasm\Engine\PhpEngine;
-use UnWasm\Workspace;
 
 /**
  * `unwasm compile`: compiles modules to PHP ahead of time, into the workspace,
@@ -74,9 +65,11 @@ final class CompileCommand extends ConsoleCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        if (null !== $status = OpcacheRestart::run(WorkspaceInput::read($input))) {
+        $logger = Errors::logger($output);
+        if (null !== $status = OpcacheRestart::run(WorkspaceInput::read($input), $logger)) {
             return $status;
         }
+        $workspace = WorkspaceInput::read($input, $logger);
         /** @var list<string> $modules */
         $modules = $input->getArgument('modules');
         $dir = $input->getOption('output');
@@ -89,35 +82,21 @@ final class CompileCommand extends ConsoleCommand
         // the self-hosted compiler needs memory as it would natively
         ini_set('memory_limit', '-1');
 
-        return Errors::catch(static function () use ($input, $output, $modules, $dir, $class, $toClass): int {
-            $workspace = WorkspaceInput::read($input);
-            $php = new PhpEngine(self::compiler($workspace), CompileOptionsInput::read($input), workspace: $workspace);
+        return Errors::catch(static function () use ($input, $output, $logger, $workspace, $modules, $dir, $class, $toClass): int {
+            $compiler = new Compiler(null, CompileOptionsInput::read($input), $logger, $workspace);
             if (!$toClass) {
                 foreach ($modules as $module) {
-                    $output->writeln("$module: {$php->load(self::read($module))}", OutputInterface::VERBOSITY_VERBOSE);
+                    $output->writeln("$module: {$compiler->load(self::read($module))}", OutputInterface::VERBOSITY_VERBOSE);
                 }
 
                 return self::SUCCESS;
             }
-            foreach ($php->compile(self::read($modules[0]), $class ?? self::CLASS_NAME) as $path => $contents) {
+            foreach ($compiler->compile(self::read($modules[0]), $class ?? self::CLASS_NAME) as $path => $contents) {
                 (new Filesystem())->dumpFile(($dir ?? '.')."/$path", $contents);
             }
 
             return self::SUCCESS;
         });
-    }
-
-    /**
-     * The fastest compiler available: the native binary, else a build in
-     * Wasmtime (the library build, else the WASI build), else in Node.js, else
-     * compiled to PHP (the same order). All produce the same output.
-     */
-    private static function compiler(Workspace $workspace): Compiler
-    {
-        return NativeCompiler::find($workspace) ?? WasmtimeLibCompiler::find($workspace) ?? WasmtimeAppCompiler::find($workspace)
-            ?? NodeLibCompiler::find($workspace) ?? NodeAppCompiler::find($workspace)
-            ?? PhpLibCompiler::bundled(workspace: $workspace) ?? PhpAppCompiler::bundled(workspace: $workspace)
-            ?? throw new \RuntimeException('no compiler available: build the native compiler or the self-hosted one (composer build:selfhost)');
     }
 
     /** @throws \RuntimeException when it cannot be read */

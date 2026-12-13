@@ -24,10 +24,10 @@ use PHPUnit\Framework\Assert;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
+use UnWasm\Compiler\Build\CompilerBuild;
+use UnWasm\Compiler\Build\NativeBuild;
 use UnWasm\Compiler\CompileException;
 use UnWasm\Compiler\CompileOptions;
-use UnWasm\Compiler\Compiler;
-use UnWasm\Compiler\NativeCompiler;
 use UnWasm\Engine\PhpEngine;
 use UnWasm\Runtime\CompiledModule;
 use UnWasm\Runtime\Platform;
@@ -48,14 +48,14 @@ use UnWasm\Workspace;
  * which has no cargo either) that cache still serves: run the tests on the host
  * first.
  */
-final class TestCompiler implements Compiler
+final class TestBuild implements CompilerBuild
 {
     private static ?self $instance = null;
 
     private ?bool $runs = null;
 
     private function __construct(
-        private readonly NativeCompiler $native,
+        private readonly NativeBuild $native,
         private readonly string $build,
     ) {
     }
@@ -76,7 +76,7 @@ final class TestCompiler implements Compiler
             Assert::markTestSkipped('native compiler not built: run `cargo build --release`');
         }
 
-        return self::$instance = new self(new NativeCompiler($path), substr(hash_file('xxh128', $path) ?: '', 0, 12));
+        return self::$instance = new self(new NativeBuild($path), substr(hash_file('xxh128', $path) ?: '', 0, 12));
     }
 
     /**
@@ -111,7 +111,7 @@ final class TestCompiler implements Compiler
         return (string) file_get_contents($this->file($args, $input));
     }
 
-    public function id(): string
+    public function version(): string
     {
         return "tests:{$this->build}";
     }
@@ -155,7 +155,7 @@ final class TestCompiler implements Compiler
      *
      * @param list<string> $args
      */
-    public static function outcome(Compiler $compiler, array $args, string $input): string
+    public static function outcome(CompilerBuild $compiler, array $args, string $input): string
     {
         try {
             return $compiler->run($args, $input);
@@ -171,7 +171,7 @@ final class TestCompiler implements Compiler
      */
     public function module(string $source, Target $target = Target::Int64): string
     {
-        return $this->phpEngine($target)->load($source);
+        return $this->phpEngine($target)->compiler->load($source);
     }
 
     /**

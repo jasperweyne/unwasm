@@ -28,7 +28,7 @@ use UnWasm\Runtime\Extern\Memory;
 use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\Platform;
 use UnWasm\Runtime\Target;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Wasi\Errno;
 use UnWasm\Wasi\Wasi;
 
@@ -105,7 +105,7 @@ final class WasiCommandTest extends TestCase
         if (!Platform::host()->supports($target)) {
             self::markTestSkipped("the {$target->value} target does not run on this PHP build");
         }
-        $class = TestCompiler::get()->module((string) file_get_contents(__DIR__."/fixtures/$fixture"), $target);
+        $class = TestBuild::get()->module((string) file_get_contents(__DIR__."/fixtures/$fixture"), $target);
         $linker = new Linker();
         $linker->register(Wasi::MODULE, $wasi);
 

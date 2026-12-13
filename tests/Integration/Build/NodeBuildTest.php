@@ -18,26 +18,26 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Tests\Integration;
+namespace UnWasm\Tests\Integration\Build;
 
 use PHPUnit\Framework\Attributes\CoversClass;
-use UnWasm\Compiler\Compiler;
-use UnWasm\Compiler\NodeAppCompiler;
-use UnWasm\Compiler\NodeLibCompiler;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Compiler\Build\CompilerBuild;
+use UnWasm\Compiler\Build\NodeAppBuild;
+use UnWasm\Compiler\Build\NodeLibBuild;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Tests\TestNode;
 
 /**
  * The compiler's builds in Node.js produce what the native compiler produces.
  */
-#[CoversClass(NodeAppCompiler::class)]
-#[CoversClass(NodeLibCompiler::class)]
-final class NodeCompilerTest extends RuntimeCompilerTestCase
+#[CoversClass(NodeAppBuild::class)]
+#[CoversClass(NodeLibBuild::class)]
+final class NodeBuildTest extends RuntimeBuildTestCase
 {
-    protected static function compiler(string $build): Compiler
+    protected static function compiler(string $build): CompilerBuild
     {
         return 'lib' === $build
-            ? new NodeLibCompiler(TestNode::get(), TestCompiler::libModule())
-            : new NodeAppCompiler(TestNode::get(), TestCompiler::wasiModule());
+            ? new NodeLibBuild(TestNode::get(), TestBuild::libModule())
+            : new NodeAppBuild(TestNode::get(), TestBuild::wasiModule());
     }
 }

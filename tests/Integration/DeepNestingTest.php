@@ -23,7 +23,7 @@ namespace UnWasm\Tests\Integration;
 use PHPUnit\Framework\TestCase;
 use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\Platform;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 
 /**
  * Block chains nested beyond what PHP's parser accepts (about 3,300 levels)
@@ -45,7 +45,7 @@ final class DeepNestingTest extends TestCase
         }
         $wat .= ' (local.get 1)))';
 
-        $instance = (new Linker())->instantiate(TestCompiler::get()->module($wat, Platform::host()->bestTarget()));
+        $instance = (new Linker())->instantiate(TestBuild::get()->module($wat, Platform::host()->bestTarget()));
 
         $sum = fn (int $from): int => array_sum(range($from, self::BLOCKS - 1));
         self::assertSame($sum(0), $instance->invoke('run', 0));

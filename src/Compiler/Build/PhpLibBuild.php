@@ -18,29 +18,32 @@
 
 declare(strict_types=1);
 
-namespace UnWasm\Compiler;
+namespace UnWasm\Compiler\Build;
 
+use UnWasm\Compiler\CompileException;
+use UnWasm\Compiler\LibAbi;
+use UnWasm\Engine\Php\PhpModuleInstance;
 use UnWasm\Runtime\CompiledModule;
 use UnWasm\Runtime\Exception\Trap;
 use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\Platform;
 use UnWasm\Runtime\Target;
-use UnWasm\Wasi\Wasi;
 use UnWasm\Workspace;
 
 /**
- * The WASI build compiled to PHP, run as a command with the runtime's WASI on
- * memory streams.
+ * The library build compiled to PHP.
  *
  * The class is loaded on first use, so a module found in the workspace costs
  * nothing; it is large (load it from a file that OPcache can cache).
  */
-final class PhpAppCompiler implements Compiler
+final class PhpLibBuild implements CompilerBuild
 {
+    private ?PhpModuleInstance $instance = null;
+
     /**
      * @param string    $file      PHP file declaring the compiler class
      * @param string    $class     the compiler class, which $file declares
-     * @param Workspace $workspace keeps its source id (see {@see SourceId})
+     * @param Workspace $workspace keeps its version (see {@see BuildVersion})
      */
     public function __construct(
         public readonly string $file,
@@ -56,50 +59,43 @@ final class PhpAppCompiler implements Compiler
     public static function bundled(?Target $target = null, Workspace $workspace = new Workspace()): ?self
     {
         $target ??= Platform::host()->bestTarget();
-        $file = dirname(__DIR__, 2)."/var/selfhost/compiler-wasi-{$target->value}/Compiler.php";
-        $class = 'UnWasm\\SelfHosted\\Wasi\\'.ucfirst($target->value).'\\Compiler';
+        $file = dirname(__DIR__, 3)."/var/selfhost/compiler-{$target->value}/Compiler.php";
+        $class = 'UnWasm\\SelfHosted\\'.ucfirst($target->value).'\\Compiler';
 
         return is_file($file) ? new self($file, $class, $workspace) : null;
     }
 
     public function run(array $args, string $input): string
     {
-        if (!class_exists($this->class, false)) {
-            require_once $this->file;
-        }
-        $class = $this->class;
-        if (!is_a($class, CompiledModule::class, true)) {
-            throw new \RuntimeException("{$this->file} does not declare the compiler class $class");
-        }
-        [$stdin, $stdout, $stderr] = [self::memory($input), self::memory(''), self::memory('')];
-        $wasi = new Wasi(['unwasm', ...NativeCompiler::commandLine($args)], [], [], $stdin, $stdout, $stderr);
-        $linker = new Linker();
-        $linker->register(Wasi::MODULE, $wasi);
         try {
-            $status = $wasi->start($linker->instantiate($class));
-        } catch (Trap $trap) {
-            // a panic: the build aborts, as the native binary exits with 101
-            $status = 101;
-            fwrite($stderr, $trap->getMessage());
+            return LibAbi::run($this->instance(), $args, $input);
+        } catch (CompileException $e) {
+            if ($e->getPrevious() instanceof Trap) {
+                // the instance is unusable after a panic
+                $this->instance = null;
+            }
+            throw $e;
         }
-        rewind($stdout);
-        rewind($stderr);
-
-        return NativeCompiler::output($status, (string) stream_get_contents($stdout), (string) stream_get_contents($stderr));
     }
 
-    public function id(): string
+    public function version(): string
     {
-        return SourceId::of($this, $this->file, $this->workspace);
+        return BuildVersion::of($this, $this->file, $this->workspace);
     }
 
-    /** @return resource */
-    private static function memory(string $contents): mixed
+    private function instance(): PhpModuleInstance
     {
-        $stream = fopen('php://memory', 'w+') ?: throw new \RuntimeException('cannot open a memory stream');
-        fwrite($stream, $contents);
-        rewind($stream);
+        if (null === $this->instance) {
+            if (!class_exists($this->class, false)) {
+                require_once $this->file;
+            }
+            $class = $this->class;
+            if (!is_a($class, CompiledModule::class, true)) {
+                throw new \RuntimeException("{$this->file} does not declare the compiler class $class");
+            }
+            $this->instance = new PhpModuleInstance((new Linker())->instantiate($class));
+        }
 
-        return $stream;
+        return $this->instance;
     }
 }

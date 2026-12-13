@@ -20,6 +20,7 @@ declare(strict_types=1);
 
 namespace UnWasm\Console;
 
+use Psr\Log\LoggerInterface;
 use UnWasm\Workspace;
 
 /**
@@ -46,7 +47,7 @@ final class OpcacheRestart
      * @return ?int the exit status of the restarted process; null when not
      *              restarted
      */
-    public static function run(Workspace $workspace): ?int
+    public static function run(Workspace $workspace, LoggerInterface $logger): ?int
     {
         $ini = php_ini_loaded_file();
         if (\PHP_SAPI !== 'cli' || !function_exists('proc_open') || '' !== (string) getenv(self::ENV)
@@ -55,7 +56,9 @@ final class OpcacheRestart
         }
         /** @var list<string> $argv */
         $argv = $_SERVER['argv'];
-        $command = [\PHP_BINARY, ...(false === $ini ? [] : ['-c', $ini]), ...self::options($workspace), ...$argv];
+        $options = self::options($workspace);
+        $logger->info('unwasm: restarting PHP with OPcache on for the command line: {options}', ['options' => implode(' ', $options)]);
+        $command = [\PHP_BINARY, ...(false === $ini ? [] : ['-c', $ini]), ...$options, ...$argv];
         $process = proc_open($command, [\STDIN, \STDOUT, \STDERR], $pipes, null, [self::ENV => '1'] + getenv());
 
         return false === $process ? null : proc_close($process);

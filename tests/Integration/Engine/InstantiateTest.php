@@ -29,7 +29,7 @@ use UnWasm\Engine\NodeEngine;
 use UnWasm\Engine\PhpEngine;
 use UnWasm\Engine\PipeModuleInstance;
 use UnWasm\Engine\WasmtimeEngine;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Tests\TestNode;
 use UnWasm\Tests\TestWasmtime;
 use UnWasm\Tests\Wabt;
@@ -128,7 +128,7 @@ final class InstantiateTest extends TestCase
         }
 
         return match ($name) {
-            'php' => TestCompiler::get()->phpEngine(),
+            'php' => TestBuild::get()->phpEngine(),
             'wasmtime' => new WasmtimeEngine(TestWasmtime::get()),
             default => new NodeEngine(TestNode::get()),
         };

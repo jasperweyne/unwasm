@@ -30,7 +30,7 @@ use UnWasm\Engine\Wasmtime\Wasmtime;
 use UnWasm\Engine\WasmtimeEngine;
 use UnWasm\Runtime\Platform;
 use UnWasm\Runtime\Target;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Tests\TestWasmtime;
 
 /**
@@ -152,6 +152,6 @@ final class WasiConformanceTest extends TestCase
             self::markTestSkipped("the {$target->value} target does not run on this PHP build");
         }
 
-        return TestCompiler::get()->phpEngine($target);
+        return TestBuild::get()->phpEngine($target);
     }
 }

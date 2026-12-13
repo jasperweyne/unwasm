@@ -77,9 +77,11 @@ final class RunCommand extends ConsoleCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        if (null !== $status = OpcacheRestart::run(WorkspaceInput::read($input))) {
+        $logger = Errors::logger($output);
+        if (null !== $status = OpcacheRestart::run(WorkspaceInput::read($input), $logger)) {
             return $status;
         }
+        $workspace = WorkspaceInput::read($input, $logger);
         $module = $input->getArgument('module');
         $engine = $input->getOption('engine');
         assert(is_string($module) && is_string($engine));
@@ -115,7 +117,7 @@ final class RunCommand extends ConsoleCommand
         }
 
         // any module runs, as a command: UnWasm::runFile() would instantiate one without _start
-        return Errors::catch(static fn (): int => (new UnWasm(count($engines) > 1 ? $engines : $engine, CompileOptionsInput::read($input), client: $http, requests: $http, workspace: WorkspaceInput::read($input)))
+        return Errors::catch(static fn (): int => (new UnWasm(count($engines) > 1 ? $engines : $engine, CompileOptionsInput::read($input), client: $http, requests: $http, workspace: $workspace, logger: $logger))
             ->engine()->run($wasm, new Command([$module, ...$args], $env, $preopens, \STDIN, \STDOUT, \STDERR)));
     }
 }

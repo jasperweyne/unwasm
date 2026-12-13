@@ -23,6 +23,8 @@ namespace UnWasm\Engine\Wasmtime;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Process\ExecutableFinder;
 use Symfony\Component\Process\Process;
@@ -52,10 +54,15 @@ final class Wasmtime
 
     private ?string $version = null;
 
-    /** @throws \InvalidArgumentException for a workspace without a directory */
+    /**
+     * @param LoggerInterface $logger told before a module is precompiled
+     *
+     * @throws \InvalidArgumentException for a workspace without a directory
+     */
     public function __construct(
         public readonly string $path,
         public readonly Workspace $workspace,
+        private readonly LoggerInterface $logger = new NullLogger(),
     ) {
         if (null === $workspace->path) {
             throw new \InvalidArgumentException('Wasmtime needs a workspace with a directory');
@@ -68,7 +75,7 @@ final class Wasmtime
      * when there is none, processes cannot be started or the workspace has no
      * directory. Never downloads.
      */
-    public static function find(Workspace $workspace = new Workspace(), ?string $version = null): ?self
+    public static function find(Workspace $workspace = new Workspace(), ?string $version = null, LoggerInterface $logger = new NullLogger()): ?self
     {
         if (null === $workspace->path || !function_exists('proc_open')) {
             return null;
@@ -80,7 +87,7 @@ final class Wasmtime
         ];
         foreach ($candidates as $path) {
             if (null !== $path && is_file($path) && is_executable($path)) {
-                return new self($path, $workspace);
+                return new self($path, $workspace, $logger);
             }
         }
 
@@ -105,9 +112,10 @@ final class Wasmtime
         RequestFactoryInterface $requests,
         Workspace $workspace = new Workspace(),
         ?string $version = null,
+        LoggerInterface $logger = new NullLogger(),
     ): self {
         $version = null !== $version ? ltrim($version, 'v') : null;
-        $found = self::find($workspace, $version);
+        $found = self::find($workspace, $version, $logger);
         if (null !== $found) {
             return $found;
         }
@@ -123,6 +131,7 @@ final class Wasmtime
         }
         [$version, $name, $url, $digest] = self::build(null === $version ? (array) $releases : [$releases], $platform)
             ?? throw new \RuntimeException(sprintf('no %s with a build for %s and its digest (releases before mid-2025 have none)', null !== $version ? "Wasmtime $version" : 'stable Wasmtime release', $platform));
+        $logger->info('unwasm: downloading Wasmtime {version} ({url})', ['version' => $version, 'url' => $url]);
         $bytes = self::fetch($url, $client, $requests);
         if (!hash_equals($digest, hash('sha256', $bytes))) {
             throw new \RuntimeException("$name does not match its SHA-256 digest");
@@ -146,7 +155,7 @@ final class Wasmtime
             $filesystem->remove($work);
         }
 
-        return self::find($workspace, $version) ?? throw new \RuntimeException("no Wasmtime binary in $releases/$release");
+        return self::find($workspace, $version, $logger) ?? throw new \RuntimeException("no Wasmtime binary in $releases/$release");
     }
 
     /**
@@ -299,6 +308,7 @@ final class Wasmtime
         $file = sprintf('wasmtime/precompiled/%s/%s.cwasm', substr(hash('xxh128', "{$this->path}\0{$this->version()}"), 0, 16), hash('xxh128', $wasm));
 
         return $this->workspace->file($file, function (string $tmp) use ($wasm): void {
+            $this->logger->info('unwasm: precompiling a module ({bytes} bytes of wasm) with Wasmtime, kept in the workspace', ['bytes' => strlen($wasm)]);
             $filesystem = new Filesystem();
             try {
                 $filesystem->dumpFile("$tmp.wasm", $wasm);

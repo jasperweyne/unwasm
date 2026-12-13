@@ -22,14 +22,14 @@ namespace UnWasm\Tests\Integration;
 
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use UnWasm\Compiler\Build\CompilerBuild;
 use UnWasm\Compiler\CompileOptions;
 use UnWasm\Compiler\Compiler;
-use UnWasm\Engine\PhpEngine;
 use UnWasm\Runtime\CompiledModule;
 use UnWasm\Runtime\Exception\LinkException;
 use UnWasm\Runtime\Linker;
 use UnWasm\Runtime\Target;
-use UnWasm\Tests\TestCompiler;
+use UnWasm\Tests\TestBuild;
 use UnWasm\Workspace;
 
 /** Generated classes record their code version; the runtime checks it. */
@@ -69,16 +69,16 @@ final class CodeVersionTest extends TestCase
         (new Linker())->instantiate($class);
     }
 
-    public function testPhpEngineChecksTheVersion(): void
+    public function testCompilerChecksTheVersion(): void
     {
-        $native = TestCompiler::get();
+        $native = TestBuild::get();
         $workspace = Workspace::memory();
-        $class = (new PhpEngine($native, new CompileOptions(Target::Int32), new NullLogger(), $workspace))->load(self::WAT);
+        $class = (new Compiler($native, new CompileOptions(Target::Int32), new NullLogger(), $workspace))->load(self::WAT);
         self::assertSame(CompiledModule::MAX_CODE_VERSION, $class::CODE_VERSION);
 
         // a compiler that emits a version this runtime does not run
-        $newer = new class($native) implements Compiler {
-            public function __construct(private readonly Compiler $native)
+        $newer = new class($native) implements CompilerBuild {
+            public function __construct(private readonly CompilerBuild $native)
             {
             }
 
@@ -89,13 +89,13 @@ final class CodeVersionTest extends TestCase
                 return preg_replace('/CODE_VERSION = \d;/', 'CODE_VERSION = 9;', $this->native->run($args, $input)) ?? '';
             }
 
-            public function id(): string
+            public function version(): string
             {
-                return 'newer:'.$this->native->id();
+                return 'newer:'.$this->native->version();
             }
         };
         $this->expectException(LinkException::class);
-        (new PhpEngine($newer, new CompileOptions(Target::Int32), new NullLogger(), $workspace))->load(self::WAT);
+        (new Compiler($newer, new CompileOptions(Target::Int32), new NullLogger(), $workspace))->load(self::WAT);
     }
 
     /**
@@ -110,7 +110,7 @@ final class CodeVersionTest extends TestCase
         /** @var class-string<CompiledModule> $class */
         $class = "UnWasm\\Tests\\CodeVersion\\$name";
         if (!class_exists($class, false)) {
-            $files = (new PhpEngine(TestCompiler::get(), new CompileOptions(Target::Int32), workspace: Workspace::memory()))->compile(self::WAT, $class);
+            $files = (new Compiler(TestBuild::get(), new CompileOptions(Target::Int32), workspace: Workspace::memory()))->compile(self::WAT, $class);
             $files["$name.php"] = $edit($files["$name.php"]);
             foreach ($files as $code) {
                 // eval the code without its open tag: PHP 8.2 rejects closing

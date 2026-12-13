@@ -22,7 +22,6 @@ namespace UnWasm\Engine\Php;
 
 use UnWasm\Engine\ModuleInstance;
 use UnWasm\Runtime\CompiledModule;
-use UnWasm\Runtime\Exception\Trap;
 use UnWasm\Runtime\Extern\Memory;
 
 /**
@@ -54,21 +53,12 @@ final class PhpModuleInstance implements ModuleInstance
 
     public function read(int $offset, int $length, string $memory = 'memory'): string
     {
-        $memory = $this->memory($memory);
-        if ($offset < 0 || $length < 0 || $offset + $length > strlen($memory->bytes)) {
-            throw Trap::memoryOutOfBounds();
-        }
-
-        return substr($memory->bytes, $offset, $length);
+        return $this->memory($memory)->load($offset, $length);
     }
 
     public function write(int $offset, string $bytes, string $memory = 'memory'): void
     {
-        $memory = $this->memory($memory);
-        if ($offset < 0 || $offset + strlen($bytes) > strlen($memory->bytes)) {
-            throw Trap::memoryOutOfBounds();
-        }
-        $memory->bytes = substr_replace($memory->bytes, $bytes, $offset, strlen($bytes));
+        $this->memory($memory)->store($offset, $bytes);
     }
 
     private function memory(string $name): Memory
